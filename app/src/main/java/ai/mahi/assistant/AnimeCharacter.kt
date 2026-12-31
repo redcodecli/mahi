@@ -30,8 +30,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -98,36 +100,371 @@ private fun ell(x: Float, y: Float, cx: Float, cy: Float, rx: Float, ry: Float):
     return 1f - sm(0.8f, 1.3f, sqrt(a * a + b * b))
 }
 
-/** v2.34: how much of the 24 px square around every mesh vertex is pink hair (0..1), smoothed, so hair can swing on its own. */
-private fun hairWeights(bmp: android.graphics.Bitmap): FloatArray {
+/** Runtime-calibrated face geometry and skin tones (in bitmap pixels) for any character artwork. */
+private class FaceRig(
+    val imgW: Float,
+    val imgH: Float,
+    val eyeLX: Float,
+    val eyeLY: Float,
+    val eyeRX: Float,
+    val eyeRY: Float,
+    val eyeRxL: Float,
+    val eyeRyL: Float,
+    val eyeRxR: Float,
+    val eyeRyR: Float,
+    val eyeTiltL: Float,
+    val eyeTiltR: Float,
+    val mouthX: Float,
+    val mouthY: Float,
+    val mouthTiltDeg: Float,
+    val cheekLX: Float,
+    val cheekLY: Float,
+    val cheekRX: Float,
+    val cheekRY: Float,
+    val browLX: Float,
+    val browLY: Float,
+    val browRX: Float,
+    val browRY: Float,
+    val gloomX: Float,
+    val gloomY: Float,
+    val tearLX: Float,
+    val tearLY: Float,
+    val tearRX: Float,
+    val tearRY: Float,
+    val sweatX: Float,
+    val sweatY: Float,
+    val angerX: Float,
+    val angerY: Float,
+    val earLPivotX: Float,
+    val earLPivotY: Float,
+    val earLCenterX: Float,
+    val earLCenterY: Float,
+    val earRPivotX: Float,
+    val earRPivotY: Float,
+    val earRCenterX: Float,
+    val earRCenterY: Float,
+    val ahogePivotX: Float,
+    val ahogePivotY: Float,
+    val ahogeCenterX: Float,
+    val ahogeCenterY: Float,
+    val bodyCenterX: Float,
+    val hipsY: Float,
+    val headTopY: Float,
+    val headBotY: Float,
+    val hairMinY: Float,
+    val hairMaxY: Float,
+    val faceScale: Float,
+    val skinTop: Color,
+    val skinBot: Color,
+    val skinMouth: Color,
+    val isDefault: Boolean
+)
+
+private fun lumaOf(p: Int): Float {
+    val r = (p shr 16) and 255
+    val g = (p shr 8) and 255
+    val b = p and 255
+    return 0.299f * r + 0.587f * g + 0.114f * b
+}
+
+private fun isPaleSkin(p: Int): Boolean {
+    val r = (p shr 16) and 255
+    val g = (p shr 8) and 255
+    val b = p and 255
+    return r >= 205 && g >= 165 && b >= 145 && r >= g && g >= b - 18
+}
+
+private fun avgColor(pixels: List<Int>, fallback: Color): Color {
+    if (pixels.isEmpty()) return fallback
+    var sr = 0L; var sg = 0L; var sb = 0L
+    for (p in pixels) {
+        sr += (p shr 16) and 255
+        sg += (p shr 8) and 255
+        sb += p and 255
+    }
+    val n = pixels.size.toFloat()
+    return Color((sr / n).toInt().coerceIn(0, 255), (sg / n).toInt().coerceIn(0, 255), (sb / n).toInt().coerceIn(0, 255))
+}
+
+private fun defaultFaceRig(): FaceRig = FaceRig(
+    imgW = IMG_W, imgH = IMG_H,
+    eyeLX = 351f, eyeLY = 260f, eyeRX = 420f, eyeRY = 251f,
+    eyeRxL = 16.5f, eyeRyL = 12.5f, eyeRxR = 17.5f, eyeRyR = 13.5f,
+    eyeTiltL = 4f, eyeTiltR = -8f,
+    mouthX = 390f, mouthY = 298f, mouthTiltDeg = -7f,
+    cheekLX = 335f, cheekLY = 282f, cheekRX = 432f, cheekRY = 273f,
+    browLX = 350f, browLY = 232f, browRX = 423f, browRY = 224f,
+    gloomX = 333f, gloomY = 202f,
+    tearLX = 349f, tearLY = 275f, tearRX = 421f, tearRY = 267f,
+    sweatX = 455f, sweatY = 232f,
+    angerX = 452f, angerY = 198f,
+    earLPivotX = 330f, earLPivotY = 170f, earLCenterX = 308f, earLCenterY = 158f,
+    earRPivotX = 425f, earRPivotY = 165f, earRCenterX = 435f, earRCenterY = 138f,
+    ahogePivotX = 366f, ahogePivotY = 136f, ahogeCenterX = 368f, ahogeCenterY = 112f,
+    bodyCenterX = 384f, hipsY = 1180f, headTopY = 200f, headBotY = 520f,
+    hairMinY = 180f, hairMaxY = 600f,
+    faceScale = 1f,
+    skinTop = SKIN_TOP, skinBot = SKIN_BOT, skinMouth = SKIN_MOUTH,
+    isDefault = true
+)
+
+/**
+ * Calibrates exact eye/mouth positions and real skin colours directly from the character bitmap
+ * around [profile]'s tight normalized anchors. Only reads small face patches (fast, low memory).
+ */
+private fun calibrateFace(bmp: android.graphics.Bitmap, profile: CharacterProfile): FaceRig {
+    if (profile.isDefault) return defaultFaceRig()
     val w = bmp.width
     val h = bmp.height
-    val px = IntArray(w * h)
-    bmp.getPixels(px, 0, w, 0, 0, w, h)
+    val wf = w.toFloat()
+    val hf = h.toFloat()
+
+    // 1. Nominal anchors in pixels
+    var eLX = profile.eyeLX * wf
+    var eLY = profile.eyeLY * hf
+    var eRX = profile.eyeRX * wf
+    var eRY = profile.eyeRY * hf
+    val nomIod = max(24f, hypot(eRX - eLX, eRY - eLY))
+
+    // Refine each eye center onto the dark/saturated iris + upper lash inside a bounded box
+    fun refineEye(cx: Float, cy: Float): Pair<Float, Float> {
+        val rx = (nomIod * 0.28f).toInt().coerceAtLeast(10)
+        val ry = (nomIod * 0.22f).toInt().coerceAtLeast(8)
+        val x0 = (cx.toInt() - rx).coerceIn(0, w - 1)
+        val x1 = (cx.toInt() + rx).coerceIn(0, w - 1)
+        val y0 = (cy.toInt() - ry).coerceIn(0, h - 1)
+        val y1 = (cy.toInt() + ry).coerceIn(0, h - 1)
+        var sx = 0f; var sy = 0f; var sw = 0f
+        var y = y0
+        while (y <= y1) {
+            var x = x0
+            while (x <= x1) {
+                val p = bmp.getPixel(x, y)
+                val r = (p shr 16) and 255
+                val g = (p shr 8) and 255
+                val b = p and 255
+                val lum = 0.299f * r + 0.587f * g + 0.114f * b
+                val sat = max(r, max(g, b)) - minOf(r, minOf(g, b))
+                if (lum < 185f && !isPaleSkin(p)) {
+                    val dark = (190f - lum) / 190f
+                    val dist = hypot(x - cx, y - cy) / max(rx, ry).toFloat()
+                    val wt = (dark * dark + sat / 510f) * (1f - 0.55f * dist.coerceIn(0f, 1f))
+                    if (wt > 0.08f) {
+                        sx += x * wt
+                        sy += y * wt
+                        sw += wt
+                    }
+                }
+                x += 2
+            }
+            y += 2
+        }
+        return if (sw > 4f) {
+            val nx = (sx / sw).coerceIn(cx - rx * 0.65f, cx + rx * 0.65f)
+            val ny = (sy / sw).coerceIn(cy - ry * 0.65f, cy + ry * 0.65f)
+            nx to ny
+        } else cx to cy
+    }
+
+    val rL = refineEye(eLX, eLY)
+    val rR = refineEye(eRX, eRY)
+    eLX = rL.first; eLY = rL.second
+    eRX = rR.first; eRY = rR.second
+
+    val iod = max(24f, hypot(eRX - eLX, eRY - eLY))
+    val tiltRad = atan2(eRY - eLY, eRX - eLX)
+    val tiltDeg = Math.toDegrees(tiltRad.toDouble()).toFloat().coerceIn(-18f, 18f)
+    val ux = cos(tiltRad)
+    val uy = sin(tiltRad)
+    val dx = -uy   // points "down" perpendicular to eye line
+    val dy = ux
+    val midX = (eLX + eRX) * 0.5f
+    val midY = (eLY + eRY) * 0.5f
+
+    // 2. Sample real skin colours from the smooth cheeks and chin region
+    val cheekSamples = mutableListOf<Int>()
+    for (side in floatArrayOf(-0.38f, 0.38f)) {
+        for (down in floatArrayOf(0.30f, 0.42f)) {
+            val cx = midX + ux * (side * iod) + dx * (down * iod)
+            val cy = midY + uy * (side * iod) + dy * (down * iod)
+            for (oy in -4..4 step 2) for (ox in -4..4 step 2) {
+                val px = (cx.toInt() + ox).coerceIn(0, w - 1)
+                val py = (cy.toInt() + oy).coerceIn(0, h - 1)
+                val p = bmp.getPixel(px, py)
+                if (isPaleSkin(p)) cheekSamples.add(p)
+            }
+        }
+    }
+    val sampledSkin = avgColor(cheekSamples, SKIN_MOUTH)
+    val skinLuma = 0.299f * sampledSkin.red * 255f + 0.587f * sampledSkin.green * 255f + 0.114f * sampledSkin.blue * 255f
+
+    // 3. Snap mouth center precisely onto the thin dark painted smile line below the nose
+    val predMX = profile.mouthX * wf
+    val predMY = profile.mouthY * hf
+    val mRx = (iod * 0.24f).toInt().coerceAtLeast(10)
+    val mRy = (iod * 0.20f).toInt().coerceAtLeast(8)
+    val minDown = iod * 0.42f   // skip the tiny nose dot above the mouth
+    val maxDown = iod * 0.88f   // skip the chin outline below the mouth
+    var mxSum = 0f; var mySum = 0f; var mWSum = 0f
+    var bestRowScore = 0f; var bestRowY = predMY
+    val mx0 = (predMX.toInt() - mRx).coerceIn(0, w - 1)
+    val mx1 = (predMX.toInt() + mRx).coerceIn(0, w - 1)
+    val my0 = (predMY.toInt() - mRy).coerceIn(0, h - 1)
+    val my1 = (predMY.toInt() + mRy).coerceIn(0, h - 1)
+    var yy = my0
+    while (yy <= my1) {
+        var rowDark = 0f
+        var rowX = 0f
+        var rowCount = 0
+        var xx = mx0
+        while (xx <= mx1) {
+            val downProj = (xx - midX) * dx + (yy - midY) * dy
+            if (downProj in minDown..maxDown) {
+                val p = bmp.getPixel(xx, yy)
+                val lum = lumaOf(p)
+                val diff = skinLuma - lum
+                if (diff > 20f) {
+                    val dist = absFloat((yy - predMY) / max(1, mRy).toFloat())
+                    val wt = (diff / 120f).coerceIn(0.1f, 1.5f) * (1f - 0.35f * dist)
+                    rowDark += wt
+                    rowX += xx * wt
+                    rowCount++
+                }
+            }
+            xx += 1
+        }
+        // Prefer real horizontal smile strokes (at least 3 dark pixels wide)
+        if (rowCount >= 3 && rowDark > bestRowScore) {
+            bestRowScore = rowDark
+            bestRowY = yy.toFloat()
+        }
+        if (rowCount >= 2) {
+            mxSum += rowX
+            mySum += yy * rowDark
+            mWSum += rowDark
+        }
+        yy += 1
+    }
+    val mouthX: Float
+    val mouthY: Float
+    if (mWSum > 1.8f && bestRowScore > 0.6f) {
+        // Blend weighted centroid with the strongest horizontal smile row for pixel-tight accuracy
+        mouthX = (mxSum / mWSum).coerceIn(predMX - mRx * 0.6f, predMX + mRx * 0.6f)
+        mouthY = ((mySum / mWSum) * 0.45f + bestRowY * 0.55f).coerceIn(predMY - mRy * 0.65f, predMY + mRy * 0.65f)
+    } else {
+        mouthX = predMX
+        mouthY = predMY
+    }
+
+    // Refine mouth skin patch directly around the final mouth position
+    val mouthSkinSamples = mutableListOf<Int>()
+    for (oy in floatArrayOf(-0.18f, 0.18f)) for (ox in floatArrayOf(-0.24f, 0.24f)) {
+        val sx = (mouthX + ox * iod).toInt().coerceIn(0, w - 1)
+        val sy = (mouthY + oy * iod).toInt().coerceIn(0, h - 1)
+        val p = bmp.getPixel(sx, sy)
+        if (isPaleSkin(p)) mouthSkinSamples.add(p)
+    }
+    val skinMouth = avgColor(mouthSkinSamples, sampledSkin)
+    val skinTop = Color(
+        (sampledSkin.red * 1.02f).coerceIn(0f, 1f),
+        (sampledSkin.green * 1.01f).coerceIn(0f, 1f),
+        (sampledSkin.blue * 1.00f).coerceIn(0f, 1f)
+    )
+    val skinBot = Color(
+        (sampledSkin.red * 0.99f).coerceIn(0f, 1f),
+        (sampledSkin.green * 0.95f).coerceIn(0f, 1f),
+        (sampledSkin.blue * 0.94f).coerceIn(0f, 1f)
+    )
+
+    val fs = (iod / 69.6f).coerceIn(0.6f, 2.5f)
+    fun pt(right: Float, down: Float) = (midX + ux * right * iod + dx * down * iod) to (midY + uy * right * iod + dy * down * iod)
+    val chL = pt(-0.68f, 0.34f)
+    val chR = pt(0.68f, 0.34f)
+    val brL = pt(-0.48f, -0.34f)
+    val brR = pt(0.48f, -0.34f)
+    val gl = pt(-0.70f, -0.78f)
+    val trL = pt(-0.48f, 0.22f)
+    val trR = pt(0.48f, 0.22f)
+    val sw = pt(0.95f, -0.25f)
+    val an = pt(0.90f, -0.75f)
+    val earLP = pt(-0.75f, -1.25f)
+    val earLC = pt(-1.05f, -1.45f)
+    val earRP = pt(0.75f, -1.25f)
+    val earRC = pt(1.05f, -1.45f)
+    val ahP = pt(-0.15f, -1.55f)
+    val ahC = pt(-0.10f, -1.90f)
+
+    return FaceRig(
+        imgW = wf, imgH = hf,
+        eyeLX = eLX, eyeLY = eLY, eyeRX = eRX, eyeRY = eRY,
+        eyeRxL = 17.5f * fs, eyeRyL = 13.5f * fs, eyeRxR = 17.5f * fs, eyeRyR = 13.5f * fs,
+        eyeTiltL = tiltDeg + 3f, eyeTiltR = tiltDeg - 3f,
+        mouthX = mouthX, mouthY = mouthY, mouthTiltDeg = tiltDeg,
+        cheekLX = chL.first, cheekLY = chL.second, cheekRX = chR.first, cheekRY = chR.second,
+        browLX = brL.first, browLY = brL.second, browRX = brR.first, browRY = brR.second,
+        gloomX = gl.first, gloomY = gl.second,
+        tearLX = trL.first, tearLY = trL.second, tearRX = trR.first, tearRY = trR.second,
+        sweatX = sw.first, sweatY = sw.second,
+        angerX = an.first, angerY = an.second,
+        earLPivotX = earLP.first, earLPivotY = earLP.second, earLCenterX = earLC.first, earLCenterY = earLC.second,
+        earRPivotX = earRP.first, earRPivotY = earRP.second, earRCenterX = earRC.first, earRCenterY = earRC.second,
+        ahogePivotX = ahP.first, ahogePivotY = ahP.second, ahogeCenterX = ahC.first, ahogeCenterY = ahC.second,
+        bodyCenterX = midX, hipsY = hf * 0.86f, headTopY = midY * 0.8f, headBotY = hf * 0.36f,
+        hairMinY = midY * 0.65f, hairMaxY = hf * 0.45f,
+        faceScale = fs,
+        skinTop = skinTop, skinBot = skinBot, skinMouth = skinMouth,
+        isDefault = false
+    )
+}
+
+private fun absFloat(v: Float): Float = if (v < 0f) -v else v
+
+/** v2.34: how much of the patch around every mesh vertex is hair (0..1), smoothed, so hair can swing on its own. */
+private fun hairWeights(bmp: android.graphics.Bitmap, profile: CharacterProfile, rig: FaceRig): FloatArray {
+    val w = bmp.width
+    val h = bmp.height
     val g = FloatArray((COLS + 1) * (ROWS + 1))
+    val faceMidX = (rig.eyeLX + rig.eyeRX) * 0.5f
+    val faceMidY = (rig.eyeLY + rig.eyeRY + rig.mouthY) / 3f
+    val faceRx = 62f * rig.faceScale
+    val faceRy = 74f * rig.faceScale
+    val hr = profile.hairR
+    val hg = profile.hairG
+    val hb = profile.hairB
     for (r in 0..ROWS) {
         for (c in 0..COLS) {
             val cx = (w * c / COLS).coerceIn(0, w - 1)
             val cy = (h * r / ROWS).coerceIn(0, h - 1)
             var n = 0
             var tot = 0
-            var dy = -18
-            while (dy <= 18) {
-                var dx = -18
-                while (dx <= 18) {
+            val step = if (profile.isDefault) 6 else 10
+            val rad = if (profile.isDefault) 18 else 20
+            var dy = -rad
+            while (dy <= rad) {
+                var dx = -rad
+                while (dx <= rad) {
                     val xx = (cx + dx).coerceIn(0, w - 1)
                     val yy = (cy + dy).coerceIn(0, h - 1)
-                    val p = px[yy * w + xx]
+                    val p = bmp.getPixel(xx, yy)
                     val rr = (p shr 16) and 255
                     val gg = (p shr 8) and 255
                     val bb = p and 255
                     tot++
-                    if (rr > 190 && bb > gg + 6 && bb < rr - 10 && gg < 208) n++
-                    dx += 6
+                    val isHair = if (profile.isDefault) {
+                        rr > 190 && bb > gg + 6 && bb < rr - 10 && gg < 208
+                    } else {
+                        val dr = rr - hr
+                        val dg = gg - hg
+                        val db = bb - hb
+                        (dr * dr + dg * dg + db * db) < 4200 && !isPaleSkin(p)
+                    }
+                    if (isHair) n++
+                    dx += step
                 }
-                dy += 6
+                dy += step
             }
-            g[r * (COLS + 1) + c] = n.toFloat() / tot
+            val faceKeepOut = if (profile.isDefault) 1f else (1f - ell(cx.toFloat(), cy.toFloat(), faceMidX, faceMidY, faceRx, faceRy))
+            g[r * (COLS + 1) + c] = (n.toFloat() / tot) * faceKeepOut
         }
     }
     // soften with a 3 x 3 average so the swing fades out smoothly at the edge of the hair
@@ -187,42 +524,43 @@ private class Pose {
     }
 
     /** Displacement (dx, dy) of the picture point (x, y), in picture pixels. */
-    fun warp(x: Float, y: Float, hairW: Float = 1f) {
+    fun warp(x: Float, y: Float, rig: FaceRig, hairW: Float = 1f) {
         dx = 0f; dy = 0f
+        val sc = rig.faceScale
 
         // 1. body sway: rotation around the hips, legs stay planted
-        val wb = sm(1180f, 520f, y)
-        dx += sway * 0.008f * (1180f - y) * wb
-        dy += sway * 0.008f * (x - 384f) * wb
+        val wb = sm(rig.hipsY, rig.headBotY, y)
+        dx += sway * 0.008f * (rig.hipsY - y) * wb
+        dy += sway * 0.008f * (x - rig.bodyCenterX) * wb
 
         // 2. breathing: upper body lifts, chest widens
-        dy -= breath * 3.5f * sm(1000f, 400f, y)
-        dx += breath * 0.010f * (x - 384f) * bell(y, 560f, 170f)
+        dy -= breath * 3.5f * sc * sm(rig.imgH * 0.72f, rig.imgH * 0.29f, y)
+        dx += breath * 0.010f * (x - rig.bodyCenterX) * bell(y, rig.imgH * 0.41f, rig.imgH * 0.12f)
 
         // 3. talking nod (head only)
-        dy += talk * 5f * sm(520f, 200f, y)
+        dy += talk * 5f * sc * sm(rig.headBotY, rig.headTopY, y)
 
         // 4. hair: the two long tails swing, more towards the tips
         // v2.34: only real hair moves (hairW = how much hair is under this point), so the jacket, arms and skirt no longer wobble with it
-        val hw = sm(180f, 600f, y) * (1f - 0.5f * sm(640f, 780f, y)) * hairW
-        val left = sm(345f, 255f, x)
-        val right = sm(440f, 530f, x) * (1f - sm(630f, 690f, x))
-        val ph = if (x < 384f) 0f else 1.7f
+        val hw = sm(rig.hairMinY, rig.hairMaxY, y) * (1f - 0.5f * sm(rig.imgH * 0.46f, rig.imgH * 0.57f, y)) * hairW
+        val left = if (rig.isDefault) sm(345f, 255f, x) else sm(rig.bodyCenterX - 35f * sc, rig.bodyCenterX - 115f * sc, x)
+        val right = if (rig.isDefault) sm(440f, 530f, x) * (1f - sm(630f, 690f, x)) else sm(rig.bodyCenterX + 35f * sc, rig.bodyCenterX + 115f * sc, x)
+        val ph = if (x < rig.bodyCenterX) 0f else 1.7f
         val swing = sin(t * TAU / 3.1f - y * 0.0045f + ph) + 0.35f * sin(t * TAU / 1.7f - y * 0.006f + ph * 2f)
-        dx += swing * 5.5f * hw * (left + right)
-        dy += swing * 1.2f * hw * (left + right)
+        dx += swing * 5.5f * sc * hw * (left + right)
+        dy += swing * 1.2f * sc * hw * (left + right)
 
         // 5. (v2.34) both arms hang down now, so there is no waving hand any more
 
-        // 6. cat ears
-        rot(x, y, 330f, 170f, earL * 0.17f, ell(x, y, 308f, 158f, 28f, 30f))
-        rot(x, y, 425f, 165f, -earR * 0.17f, ell(x, y, 435f, 138f, 26f, 32f))
+        // 6. ears (gentle twitch)
+        rot(x, y, rig.earLPivotX, rig.earLPivotY, earL * 0.17f, ell(x, y, rig.earLCenterX, rig.earLCenterY, 28f * sc, 30f * sc))
+        rot(x, y, rig.earRPivotX, rig.earRPivotY, -earR * 0.17f, ell(x, y, rig.earRCenterX, rig.earRCenterY, 26f * sc, 32f * sc))
 
         // 7. ahoge (hair antenna)
-        rot(x, y, 366f, 136f, ahoge * 0.12f, ell(x, y, 368f, 112f, 26f, 28f))
+        rot(x, y, rig.ahogePivotX, rig.ahogePivotY, ahoge * 0.12f, ell(x, y, rig.ahogeCenterX, rig.ahogeCenterY, 26f * sc, 28f * sc))
 
         // keep the picture's own border still so no gap ever shows
-        val edge = sm(0f, 40f, x) * sm(IMG_W, IMG_W - 40f, x) * sm(0f, 40f, y) * sm(IMG_H, IMG_H - 40f, y)
+        val edge = sm(0f, 40f, x) * sm(rig.imgW, rig.imgW - 40f, x) * sm(0f, 40f, y) * sm(rig.imgH, rig.imgH - 40f, y)
         dx *= edge
         dy *= edge
     }
@@ -234,7 +572,7 @@ private fun blink(t: Float): Float {
     return max(one(t % 3.7f), one((t + 1.3f) % 5.9f))
 }
 
-private fun DrawScope.drawEyelid(sx: Float, sy: Float, w: Float, h: Float, tilt: Float, c: Float) {
+private fun DrawScope.drawEyelid(sx: Float, sy: Float, w: Float, h: Float, tilt: Float, c: Float, skinTop: Color, skinBot: Color) {
     if (c <= 0.03f) return
     withTransform({ translate(sx, sy); rotate(tilt, Offset.Zero) }) {
         // the lid is painted as 3 soft layers (big + faint -> small + solid) so its edge melts into the cheek
@@ -251,7 +589,7 @@ private fun DrawScope.drawEyelid(sx: Float, sy: Float, w: Float, h: Float, tilt:
             val bottom = top + (2f * oh + 2f) * c
             clipPath(oval) {
                 drawRect(
-                    Brush.verticalGradient(listOf(SKIN_TOP.copy(alpha = al), SKIN_BOT.copy(alpha = al)), startY = -oh, endY = oh),
+                    Brush.verticalGradient(listOf(skinTop.copy(alpha = al), skinBot.copy(alpha = al)), startY = -oh, endY = oh),
                     topLeft = Offset(-ow - 2f, top), size = Size(2f * ow + 4f, bottom - top)
                 )
             }
@@ -279,12 +617,12 @@ private val TONGUE = Color(0xFFEE8C98)
  * [open] = how far the voice opens it (lip-sync); [f] = the current face numbers (mood) which choose the closed-mouth shape
  * (smile, frown, grit, pout, cat smile ...) and a resting open amount (surprise).
  */
-private fun DrawScope.drawMouth(sx: Float, sy: Float, s: Float, open: Float, t: Float, f: FloatArray) {
+private fun DrawScope.drawMouth(sx: Float, sy: Float, s: Float, tiltDeg: Float, skinMouth: Color, open: Float, t: Float, f: FloatArray) {
     val eo = max(open, f[F_OPEN])
     val shape = f[F_SHAPE]
     val fadeAll = max(sm(0.03f, 0.14f, eo), shape)
     if (fadeAll <= 0.03f) return
-    withTransform({ translate(sx, sy); rotate(-7f, Offset.Zero); scale(s, s, Offset.Zero) }) {
+    withTransform({ translate(sx, sy); rotate(tiltDeg, Offset.Zero); scale(s, s, Offset.Zero) }) {
         // 1. hide the drawn smile line (3 soft layers so the patch has no hard edge)
         val patch = floatArrayOf(1.3f, 0.30f, 1.15f, 0.65f, 1.0f, 1.0f)
         var i = 0
@@ -292,7 +630,7 @@ private fun DrawScope.drawMouth(sx: Float, sy: Float, s: Float, open: Float, t: 
             val sc = patch[i]
             val al = patch[i + 1] * fadeAll
             i += 2
-            drawOval(SKIN_MOUTH.copy(alpha = al), Offset(-17f * sc, -6.5f * sc), Size(34f * sc, 13f * sc))
+            drawOval(skinMouth.copy(alpha = al), Offset(-17f * sc, -6.5f * sc), Size(34f * sc, 13f * sc))
         }
 
         // 2. closed mouth shape of the current mood (fades out while the mouth is open)
@@ -511,22 +849,32 @@ private val SPARKS = arrayOf(
  * @param speech 0..1 loudness of the assistant's own voice right now (0 = silent). Drives the lip-sync and the head nod.
  */
 @Composable
-fun AnimeCharacter(resId: Int, modifier: Modifier = Modifier, speech: () -> Float = { 0f }, emotion: String = "calm", fade: Color = YasminUi.Bg) {
+fun AnimeCharacter(
+    resId: Int,
+    modifier: Modifier = Modifier,
+    speech: () -> Float = { 0f },
+    emotion: String = "calm",
+    fade: Color = YasminUi.Bg,
+    profile: CharacterProfile = CharacterCatalog.DEFAULT
+) {
     val ctx = LocalContext.current
     val bmp = remember(resId) {
         try {
             BitmapFactory.decodeResource(ctx.resources, resId, BitmapFactory.Options().apply { inScaled = false })
         } catch (e: Throwable) { null }
     } ?: return
-    val pose = remember { Pose() }
-    val face = remember { FloatArray(F_N) }
-    val hairW = remember(bmp) { try { hairWeights(bmp) } catch (e: Throwable) { FloatArray((COLS + 1) * (ROWS + 1)) { 1f } } }
+    val rig = remember(resId, profile.id, bmp) {
+        try { calibrateFace(bmp, profile) } catch (e: Throwable) { defaultFaceRig() }
+    }
+    val pose = remember(resId, profile.id) { Pose() }
+    val face = remember(resId, profile.id) { FloatArray(F_N) }
+    val hairW = remember(bmp, profile.id) { try { hairWeights(bmp, profile, rig) } catch (e: Throwable) { FloatArray((COLS + 1) * (ROWS + 1)) { 1f } } }
     val verts = remember { FloatArray((COLS + 1) * (ROWS + 1) * 2) }
     val paint = remember { Paint().apply { isFilterBitmap = true; isAntiAlias = true } }
     val tintPaint = remember { Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) } }
-    // alpha mask of the background (1 = background, 0 = the character), made from the artwork; the same mesh moves it, so it follows the sway
-    val maskBmp = remember(resId) {
-        try {
+    // alpha mask of the background (1 = background, 0 = the character); only applied to the matching default artwork
+    val maskBmp = remember(resId, profile.hasBgMask) {
+        if (!profile.hasBgMask) null else try {
             val id = ctx.resources.getIdentifier("yasmin_bg_mask", "drawable", ctx.packageName)
             if (id == 0) null else BitmapFactory.decodeResource(ctx.resources, id, BitmapFactory.Options().apply { inScaled = false })
         } catch (e: Throwable) { null }
@@ -551,27 +899,28 @@ fun AnimeCharacter(resId: Int, modifier: Modifier = Modifier, speech: () -> Floa
         for (q in 0 until F_N) face[q] += (goal[q] - face[q]) * 0.10f
 
         // fit the artwork inside the canvas, centred
-        val s = minOf(size.width / IMG_W, size.height / IMG_H)
-        val offX = (size.width - IMG_W * s) / 2f
-        val offY = (size.height - IMG_H * s) / 2f
+        val s = minOf(size.width / rig.imgW, size.height / rig.imgH)
+        val fs = s * rig.faceScale
+        val offX = (size.width - rig.imgW * s) / 2f
+        val offY = (size.height - rig.imgH * s) / 2f
 
         // ---- deformed mesh
         var k = 0
         for (r in 0..ROWS) {
-            val y = IMG_H * r / ROWS
+            val y = rig.imgH * r / ROWS
             for (c in 0..COLS) {
-                val x = IMG_W * c / COLS
-                pose.warp(x, y, hairW[r * (COLS + 1) + c])
+                val x = rig.imgW * c / COLS
+                pose.warp(x, y, rig, hairW[r * (COLS + 1) + c])
                 verts[k++] = offX + (x + pose.dx) * s
                 verts[k++] = offY + (y + pose.dy) * s
             }
         }
         drawContext.canvas.nativeCanvas.drawBitmapMesh(bmp, COLS, ROWS, verts, 0, null, 0, paint)
 
-        // ---- slowly changing colour filter on the background only
+        // ---- slowly changing colour filter on the background only (only for artworks with matching mask)
         if (maskBmp != null) {
             val nc = drawContext.canvas.nativeCanvas
-            val layer = nc.saveLayerAlpha(offX, offY, offX + IMG_W * s, offY + IMG_H * s, 84)
+            val layer = nc.saveLayerAlpha(offX, offY, offX + rig.imgW * s, offY + rig.imgH * s, 84)
             nc.drawBitmapMesh(maskBmp, COLS, ROWS, verts, 0, null, 0, paint)
             tintPaint.color = tintAt(time).toArgb()
             nc.drawRect(0f, 0f, size.width, size.height, tintPaint)
@@ -580,7 +929,7 @@ fun AnimeCharacter(resId: Int, modifier: Modifier = Modifier, speech: () -> Floa
 
         // ---- face: everything below follows the deformed picture, so it moves with the head
         fun scr(px: Float, py: Float): Offset {
-            pose.warp(px, py)
+            pose.warp(px, py, rig)
             return Offset(offX + (px + pose.dx) * s, offY + (py + pose.dy) * s)
         }
         val bl = blink(time)
@@ -588,62 +937,62 @@ fun AnimeCharacter(resId: Int, modifier: Modifier = Modifier, speech: () -> Floa
         val lidL = lidBase
         val wp = time % 3.4f
         val lidR = max(lidBase, face[F_WINK] * sm(0f, 0.15f, wp) * (1f - sm(0.9f, 1.1f, wp)))
-        val eyeL = scr(351f, 260f)
-        val eyeR = scr(420f, 251f)
+        val eyeL = scr(rig.eyeLX, rig.eyeLY)
+        val eyeR = scr(rig.eyeRX, rig.eyeRY)
 
         // gloom lines (jealous) sit on the forehead, under everything else
-        val gl = scr(333f, 202f)
-        drawGloom(gl.x, gl.y, s, face[F_GLOOM])
+        val gl = scr(rig.gloomX, rig.gloomY)
+        drawGloom(gl.x, gl.y, fs, face[F_GLOOM])
 
         // blush on the cheeks
         val warm = Color(0xFFFF6F8F)
         val bc = Color(0xFFFF5470).copy(alpha = 1f)
-        val chL = scr(335f, 282f)
-        val chR = scr(432f, 273f)
-        drawBlush(chL.x, chL.y, s, face[F_BLUSH], if (face[F_ANGER] > 0.5f) bc else warm)
-        drawBlush(chR.x, chR.y, s, face[F_BLUSH], if (face[F_ANGER] > 0.5f) bc else warm)
+        val chL = scr(rig.cheekLX, rig.cheekLY)
+        val chR = scr(rig.cheekRX, rig.cheekRY)
+        drawBlush(chL.x, chL.y, fs, face[F_BLUSH], if (face[F_ANGER] > 0.5f) bc else warm)
+        drawBlush(chR.x, chR.y, fs, face[F_BLUSH], if (face[F_ANGER] > 0.5f) bc else warm)
 
         // sparkling or heart eyes (under the eyelids, so blinks still close over them)
         val eyeOpen = 1f - lidBase * 1.2f
         if (face[F_HEART] > 0.03f) {
-            drawHeartEye(eyeL.x, eyeL.y, s, face[F_HEART] * eyeOpen.coerceIn(0f, 1f), time)
-            drawHeartEye(eyeR.x, eyeR.y, s, face[F_HEART] * eyeOpen.coerceIn(0f, 1f), time)
+            drawHeartEye(eyeL.x, eyeL.y, fs, face[F_HEART] * eyeOpen.coerceIn(0f, 1f), time)
+            drawHeartEye(eyeR.x, eyeR.y, fs, face[F_HEART] * eyeOpen.coerceIn(0f, 1f), time)
         }
         if (face[F_SPARK] > 0.03f) {
             val pk = face[F_SPARK] * eyeOpen.coerceIn(0f, 1f)
-            val r1 = (3.6f + 1.6f * sin(time * 5f)) * s
-            val r2 = (3.6f + 1.6f * sin(time * 5f + 1.7f)) * s
-            drawStar(eyeL.x + 5f * s, eyeL.y - 5f * s, r1, pk)
-            drawStar(eyeR.x + 5f * s, eyeR.y - 5f * s, r2, pk)
+            val r1 = (3.6f + 1.6f * sin(time * 5f)) * fs
+            val r2 = (3.6f + 1.6f * sin(time * 5f + 1.7f)) * fs
+            drawStar(eyeL.x + 5f * fs, eyeL.y - 5f * fs, r1, pk)
+            drawStar(eyeR.x + 5f * fs, eyeR.y - 5f * fs, r2, pk)
         }
 
         // eyelids: blinking + the mood's own droop / slant
-        drawEyelid(eyeL.x, eyeL.y, 16.5f * s, 12.5f * s, 4f + face[F_LTILT], lidL)
-        drawEyelid(eyeR.x, eyeR.y, 17.5f * s, 13.5f * s, -8f - face[F_LTILT], lidR)
+        drawEyelid(eyeL.x, eyeL.y, rig.eyeRxL * s, rig.eyeRyL * s, rig.eyeTiltL + face[F_LTILT], lidL, rig.skinTop, rig.skinBot)
+        drawEyelid(eyeR.x, eyeR.y, rig.eyeRxR * s, rig.eyeRyR * s, rig.eyeTiltR - face[F_LTILT], lidR, rig.skinTop, rig.skinBot)
 
         // eyebrows
-        val bL = scr(350f, 232f + face[F_BY])
-        val bR = scr(423f, 224f + face[F_BY])
-        drawBrow(bL.x, bL.y, s, true, face[F_BTILT], face[F_BROW])
-        drawBrow(bR.x, bR.y, s, false, face[F_BTILT], face[F_BROW])
+        val bL = scr(rig.browLX, rig.browLY + face[F_BY] * rig.faceScale)
+        val bR = scr(rig.browRX, rig.browRY + face[F_BY] * rig.faceScale)
+        drawBrow(bL.x, bL.y, fs, true, face[F_BTILT], face[F_BROW])
+        drawBrow(bR.x, bR.y, fs, false, face[F_BTILT], face[F_BROW])
 
         // mouth (mood shape + lip-sync)
-        val mp = scr(390f, 298f)
-        drawMouth(mp.x, mp.y, s, pose.mouth, time, face)
+        val mp = scr(rig.mouthX, rig.mouthY)
+        drawMouth(mp.x, mp.y, fs, rig.mouthTiltDeg, rig.skinMouth, pose.mouth, time, face)
 
         // extras: tears, sweat drop, anger mark
-        val tL = scr(349f, 275f)
-        val tR = scr(421f, 267f)
-        drawTear(tL.x, tL.y, s, time, face[F_TEAR], 0f)
-        drawTear(tR.x, tR.y, s, time, face[F_TEAR], 1.1f)
-        val sw = scr(455f, 232f)
-        drawSweat(sw.x, sw.y, s, time, face[F_SWEAT])
-        val an = scr(452f, 198f)
-        drawAnger(an.x, an.y, s, time, face[F_ANGER])
+        val tL = scr(rig.tearLX, rig.tearLY)
+        val tR = scr(rig.tearRX, rig.tearRY)
+        drawTear(tL.x, tL.y, fs, time, face[F_TEAR], 0f)
+        drawTear(tR.x, tR.y, fs, time, face[F_TEAR], 1.1f)
+        val sw = scr(rig.sweatX, rig.sweatY)
+        drawSweat(sw.x, sw.y, fs, time, face[F_SWEAT])
+        val an = scr(rig.angerX, rig.angerY)
+        drawAnger(an.x, an.y, fs, time, face[F_ANGER])
 
         // ---- melt the borders into the app background
-        val imgW = IMG_W * s
-        val imgH = IMG_H * s
+        val imgW = rig.imgW * s
+        val imgH = rig.imgH * s
         val fv = imgH * 0.10f
         drawRect(Brush.verticalGradient(listOf(fade, Color.Transparent), startY = offY, endY = offY + fv), Offset(0f, offY), Size(size.width, fv))
         val fb = imgH * 0.10f

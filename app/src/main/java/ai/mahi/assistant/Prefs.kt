@@ -30,6 +30,7 @@ object Prefs {
     const val PERSONA = "persona_mode"          // v2.25: care (girlfriend) / boss (FRIDAY-style) / friend
     const val PITCH = "voice_pitch_pct"          // v2.17: voice pitch in percent, 70..130, 100 = normal (applies to Gemini and ElevenLabs voice)
     const val AUTO_PAUSED = "auto_reply_paused"  // step 13: owner pressed "Pause automation" (default off). While true nothing is scheduled or sent, whatever the switches say
+    const val CHARACTER = "character_id"         // selected anime avatar from CharacterCatalog
 
     /** v2.33: the default Live model is Gemini 3.1 Flash Live (the owner's choice). 3.8 Live and 3.8 Thinking can still be picked in the selector. */
     const val DEFAULT_MODEL = "gemini-3.1-flash-live-preview"

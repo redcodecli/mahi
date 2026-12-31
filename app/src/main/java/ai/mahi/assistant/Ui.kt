@@ -127,7 +127,7 @@ fun statusLabel(running: Boolean, online: Boolean, switching: Boolean, mode: Ass
 
 // ------------------------------------------------------------------------------------------------ icons (drawn, no icon library needed)
 
-enum class Ic { MENU, BACK, CHEVRON, BOLT, SHIELD, WAVE, KEY, CHAT, MIC, SCREEN, ROBOT, CHECK, HEART, SLIDERS, STAR, BRAIN, SWAP, CAMERA }
+enum class Ic { MENU, BACK, CHEVRON, BOLT, SHIELD, WAVE, KEY, CHAT, MIC, SCREEN, ROBOT, CHECK, HEART, SLIDERS, STAR, BRAIN, SWAP, CAMERA, BOOKMARK, PHONE_FRAME, BELL, LOCK, INFO }
 
 @Composable
 fun MIcon(kind: Ic, tint: Color = YasminUi.Cyan, dp: Dp = 22.dp, modifier: Modifier = Modifier) {
@@ -244,6 +244,45 @@ fun MIcon(kind: Ic, tint: Color = YasminUi.Cyan, dp: Dp = 22.dp, modifier: Modif
                 p.cubicTo(0.38f * s, 0.48f * s, 0.48f * s, 0.38f * s, 0.5f * s, 0.1f * s)
                 p.close()
                 drawPath(p, tint)
+            }
+            Ic.BOOKMARK -> {
+                val p = Path()
+                p.moveTo(0.24f * s, 0.14f * s)
+                p.lineTo(0.76f * s, 0.14f * s)
+                p.lineTo(0.76f * s, 0.88f * s)
+                p.lineTo(0.5f * s, 0.69f * s)
+                p.lineTo(0.24f * s, 0.88f * s)
+                p.close()
+                drawPath(p, tint, style = st)
+            }
+            Ic.PHONE_FRAME -> {
+                drawRoundRect(tint, topLeft = Offset(s * 0.24f, s * 0.1f), size = Size(s * 0.52f, s * 0.8f), cornerRadius = CornerRadius(s * 0.1f), style = st)
+                drawRoundRect(tint, topLeft = Offset(s * 0.35f, s * 0.22f), size = Size(s * 0.3f, s * 0.46f), cornerRadius = CornerRadius(s * 0.04f), style = Stroke(width = s * 0.06f))
+                drawCircle(tint, radius = s * 0.035f, center = Offset(s * 0.5f, s * 0.78f))
+            }
+            Ic.BELL -> {
+                val p = Path()
+                p.moveTo(0.5f * s, 0.14f * s)
+                p.cubicTo(0.32f * s, 0.14f * s, 0.24f * s, 0.28f * s, 0.24f * s, 0.46f * s)
+                p.lineTo(0.24f * s, 0.66f * s)
+                p.lineTo(0.16f * s, 0.76f * s)
+                p.lineTo(0.84f * s, 0.76f * s)
+                p.lineTo(0.76f * s, 0.66f * s)
+                p.lineTo(0.76f * s, 0.46f * s)
+                p.cubicTo(0.76f * s, 0.28f * s, 0.68f * s, 0.14f * s, 0.5f * s, 0.14f * s)
+                p.close()
+                drawPath(p, tint, style = st)
+                drawArc(tint, startAngle = 0f, sweepAngle = 180f, useCenter = false, topLeft = Offset(s * 0.40f, s * 0.74f), size = Size(s * 0.20f, s * 0.14f), style = st)
+            }
+            Ic.LOCK -> {
+                drawRoundRect(tint, topLeft = Offset(s * 0.2f, s * 0.44f), size = Size(s * 0.6f, s * 0.44f), cornerRadius = CornerRadius(s * 0.1f), style = st)
+                drawArc(tint, startAngle = 180f, sweepAngle = 180f, useCenter = false, topLeft = Offset(s * 0.30f, s * 0.14f), size = Size(s * 0.40f, s * 0.46f), style = st)
+                drawCircle(tint, radius = s * 0.055f, center = Offset(s * 0.5f, s * 0.66f))
+            }
+            Ic.INFO -> {
+                drawCircle(tint, radius = s * 0.38f, center = Offset(s * 0.5f, s * 0.5f), style = st)
+                drawCircle(tint, radius = s * 0.045f, center = Offset(s * 0.5f, s * 0.32f))
+                drawLine(tint, Offset(s * 0.5f, s * 0.46f), Offset(s * 0.5f, s * 0.70f), strokeWidth = s * 0.085f, cap = StrokeCap.Round)
             }
         }
     }

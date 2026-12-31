@@ -28,5 +28,7 @@ object AppState {
     val engine = MutableStateFlow("gemini")
     /** v2.21: mirror of the service's ModeController (SLEEP = only the wake-word listener runs; ACTIVE = normal assistant). */
     val mode = MutableStateFlow(AssistantMode.ACTIVE)
+    /** Active anime character id from [CharacterCatalog]. */
+    val characterId = MutableStateFlow(CharacterCatalog.DEFAULT_ID)
     fun add(line: String) { log.update { (it + line).takeLast(40) } }
 }

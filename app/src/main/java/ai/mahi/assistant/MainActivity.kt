@@ -93,12 +93,15 @@ import androidx.core.content.ContextCompat
 import kotlin.math.roundToInt
 
 internal enum class Page(val title: String) {
-    HOME("Mahi"), PERMS("Permissions"), VOICE("Voice Pack"), KEY("API Key"), CHAT("Conversation"), PREFS("Preferences"), EXTRA("Additional Settings"),
-    AUTOMATION("Automation"), LOCK("Security / Custom Lock"), EDGE("Edge Glow"), LICENSE("License"), VISION("Camera Vision"), CHATTXT("Chat");
+    HOME("Mahi"), PERMS("Permissions"), VOICE("Voice Pack"), KEY("API Key"), CHAT("Conversation"), PREFS("Settings"), EXTRA("Additional Settings"),
+    AUTOMATION("Automation"), LOCK("Security / Custom Lock"), EDGE("Edge Glow"), LICENSE("License"), VISION("Camera Vision"), CHATTXT("Chat"),
+    AVATAR("Appearance & avatar"), PERSONA("Personality"), MEMORY("Memory"), PRIVACY("Privacy"), ABOUT("About");
 
     companion object {
         /** Pages that need the license code. Everything about talking (API key, voices, models, conversation, preferences) stays free. */
         val LOCKED: Set<Page> = setOf(PERMS, EXTRA, AUTOMATION, LOCK, EDGE)
+        val SETTINGS_SUBPAGES: Set<Page> = setOf(AVATAR, PERSONA, MEMORY, PRIVACY, ABOUT)
+        val FULLSCREEN_SETTINGS: Set<Page> = setOf(PREFS, AVATAR, PERSONA, MEMORY, PRIVACY, ABOUT)
     }
 }
 
@@ -201,6 +204,7 @@ class MainActivity : ComponentActivity() {
         val activeModel by AppState.model.collectAsState()
 
         var page by remember { mutableStateOf(Page.HOME) }
+        var backToSettings by remember { mutableStateOf(false) }
         // v2.37: the voice assistant asked the camera to look ("Yasmin dekho"): open Camera Vision, it scans by itself
         val scanReq by VisionBridge.request.collectAsState()
         LaunchedEffect(scanReq?.id) { if (scanReq != null) page = Page.VISION }
@@ -221,11 +225,13 @@ class MainActivity : ComponentActivity() {
                 menu -> menu = false
                 voiceMenu -> voiceMenu = false
                 drawer -> drawer = false
-                else -> page = Page.HOME
+                page in Page.SETTINGS_SUBPAGES -> page = Page.PREFS
+                page != Page.PREFS && backToSettings -> { backToSettings = false; page = Page.PREFS }
+                else -> { backToSettings = false; page = Page.HOME }
             }
         }
 
-        Box(Modifier.fillMaxSize().background(YasminUi.Bg)) {
+        Box(Modifier.fillMaxSize().background(if (page in Page.FULLSCREEN_SETTINGS) SetUi.Bg else YasminUi.Bg)) {
             Crossfade(targetState = page, label = "page", modifier = Modifier.fillMaxSize()) { p ->
                 if (p == Page.HOME) {
                     Home(
@@ -233,12 +239,39 @@ class MainActivity : ComponentActivity() {
                         onMenu = { drawer = true },
                         onVoice = { voiceMenu = !voiceMenu; menu = false },
                         onModel = { menu = !menu; voiceMenu = false }
-                    ) { page = it }
+                    ) { backToSettings = false; page = it }
+                } else if (p in Page.FULLSCREEN_SETTINGS) {
+                    Box(Modifier.fillMaxSize().background(SetUi.Bg).statusBarsPadding().navigationBarsPadding()) {
+                        when (p) {
+                            Page.PREFS -> SettingsHubScreen(
+                                onBack = { backToSettings = false; page = Page.HOME },
+                                onOpen = { target ->
+                                    backToSettings = target !in Page.SETTINGS_SUBPAGES
+                                    page = target
+                                }
+                            )
+                            Page.AVATAR -> CharacterAvatarScreen(onBack = { page = Page.PREFS })
+                            Page.PERSONA -> PersonalitySettingsScreen(onBack = { page = Page.PREFS })
+                            Page.MEMORY -> MemorySettingsScreen(
+                                onBack = { page = Page.PREFS },
+                                onOpenChatLog = { backToSettings = true; page = Page.CHAT }
+                            )
+                            Page.PRIVACY -> PrivacySettingsScreen(
+                                onBack = { page = Page.PREFS },
+                                onOpenExtra = { backToSettings = true; page = Page.EXTRA }
+                            )
+                            Page.ABOUT -> AboutSettingsScreen(version = versionName(), onBack = { page = Page.PREFS })
+                            else -> {}
+                        }
+                    }
                 } else {
                     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                         YasminTopBar(
                             left = Ic.BACK,
-                            onLeft = { page = Page.HOME },
+                            onLeft = {
+                                if (backToSettings) { backToSettings = false; page = Page.PREFS }
+                                else page = Page.HOME
+                            },
                             online = online, label = statusLabel(running, online, switching, AppState.mode.collectAsState().value), running = running,
                             onBolt = { menu = !menu; voiceMenu = false },
                             onVoice = { voiceMenu = !voiceMenu; menu = false }
@@ -261,7 +294,7 @@ class MainActivity : ComponentActivity() {
                                 Page.VOICE -> VoicePage()
                                 Page.KEY -> KeyPage()
                                 Page.CHAT -> ChatPage(t)
-                                Page.PREFS -> PrefsPage()
+                                Page.PREFS, Page.AVATAR, Page.PERSONA, Page.MEMORY, Page.PRIVACY, Page.ABOUT -> {}
                                 Page.EXTRA -> ExtraPage { page = it }
                                 Page.AUTOMATION -> AutomationPage(active = resumed.value, onAppInfo = { appInfo() }, onStartService = { startBackgroundService() })
                                 Page.LOCK -> LockSettingsPage()
@@ -285,7 +318,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 Drawer(page, licensed, onShare = { drawer = false; if (licensed) shareScreen() else page = Page.LICENSE },
                     onVoice = { drawer = false; voiceMenu = true; menu = false },
-                    onModel = { drawer = false; menu = true; voiceMenu = false }) { p -> page = if (!licensed && p in Page.LOCKED) Page.LICENSE else p; drawer = false }
+                    onModel = { drawer = false; menu = true; voiceMenu = false }) { p -> backToSettings = false; page = if (!licensed && p in Page.LOCKED) Page.LICENSE else p; drawer = false }
             }
 
             ModelMenu(
@@ -329,7 +362,7 @@ class MainActivity : ComponentActivity() {
                 DrawerItem(Ic.WAVE, "Voice Pack", current == Page.VOICE) { go(Page.VOICE) }
                 DrawerItem(Ic.KEY, "API Key", current == Page.KEY) { go(Page.KEY) }
                 DrawerItem(Ic.CHAT, "Conversation", current == Page.CHAT) { go(Page.CHAT) }
-                DrawerItem(Ic.SLIDERS, "Preferences", current == Page.PREFS) { go(Page.PREFS) }
+                DrawerItem(Ic.SLIDERS, "Settings", current == Page.PREFS || current in Page.SETTINGS_SUBPAGES) { go(Page.PREFS) }
                 DrawerItem(Ic.BOLT, (if (licensed) "Automation" else "\uD83D\uDD12 Automation"), current == Page.AUTOMATION) { go(Page.AUTOMATION) }
                 DrawerItem(Ic.SCREEN, (if (licensed) "Screen Share" else "\uD83D\uDD12 Screen Share"), false) { onShare() }
                 DrawerItem(Ic.BOLT, (if (licensed) "Edge Glow" else "\uD83D\uDD12 Edge Glow"), current == Page.EDGE) { go(Page.EDGE) }
@@ -378,8 +411,10 @@ class MainActivity : ComponentActivity() {
         val emotion by AppState.emotion.collectAsState()
         val level by AppState.level.collectAsState()
         val muted by AppState.muted.collectAsState()
+        val charId by AppState.characterId.collectAsState()
+        val activeChar = remember(charId) { CharacterCatalog.find(charId) }
         val key = remember(t) { Prefs.get(ctx, Prefs.KEY, "") }
-        val art = remember { ctx.resources.getIdentifier("yasmin_character", "drawable", ctx.packageName) }
+        val art = remember(activeChar.resName) { CharacterCatalog.resIdOf(ctx, activeChar) }
 
         val ring = if (running) emoColor(emotion) else YasminUi.Cyan
         val glow by animateFloatAsState(if (running) 0.55f + level * 1.2f else 0.4f, label = "glow")
@@ -404,7 +439,13 @@ class MainActivity : ComponentActivity() {
             // v2.31: the 2D anime character, animated Live2D-style (blink, breathing, hair sway, waving hand, cat ears, petals).
             // v2.32: while the assistant speaks, her mouth opens and closes with her voice (lip-sync) and the head nods.
             if (art != 0) {
-                AnimeCharacter(art, Modifier.fillMaxSize(), speech = { if (running) AppState.speechLevel() else 0f }, emotion = if (running) emotion else "calm")
+                AnimeCharacter(
+                    art,
+                    Modifier.fillMaxSize(),
+                    speech = { if (running) AppState.speechLevel() else 0f },
+                    emotion = if (running) emotion else "calm",
+                    profile = activeChar
+                )
             }
 
             // curved footer line behind the mic
