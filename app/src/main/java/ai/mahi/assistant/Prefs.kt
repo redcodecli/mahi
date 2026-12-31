@@ -136,9 +136,8 @@ object LiveModels {
     )
 
     val ALL: List<Model> = listOf(
-        // v2.33: 3.1 is the default. Its built-in thinking level is "minimal" (fastest, but it often misunderstands and answers a
-        // different question); "LOW" gives it a little time to understand the sentence and costs only a short extra pause.
-        Model("gemini-3.1-flash-live-preview", "3.1 Flash Live", "Default. Thinks a little before answering", ToolMode.SEQUENTIAL, "LOW"),
+        // v2.33: 3.1 is the default. Use "MINIMAL" thinking for fastest real-time voice response latency.
+        Model("gemini-3.1-flash-live-preview", "3.1 Flash Live", "Default. Fastest real-time voice", ToolMode.SEQUENTIAL, "MINIMAL"),
         Model("gemini-3.8-live", "3.8 Live", "Fast voice", ToolMode.BLOCKING, null),
         Model("gemini-3.8-live-extended-thinking", "3.8 Thinking", "Deeper reasoning, async tools", ToolMode.NON_BLOCKING, "LOW", "v1alpha")
     )

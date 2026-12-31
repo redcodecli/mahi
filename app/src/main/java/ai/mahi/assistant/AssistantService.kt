@@ -21,6 +21,7 @@ class AssistantService : Service(), GeminiLive.Callback {
     companion object {
         const val ACTION_START = "ai.mahi.START"
         const val ACTION_STOP = "ai.mahi.STOP"
+        const val ACTION_WAKE = "ai.mahi.WAKE"
         /** v2.31: put Yasmin to sleep right now (button on the main screen / notification). */
         const val ACTION_SLEEP = "ai.mahi.SLEEP"
         const val ACTION_PROJ = "ai.mahi.PROJ"
@@ -106,6 +107,11 @@ class AssistantService : Service(), GeminiLive.Callback {
         if (intent?.action != ACTION_STOP) try { YasminBackgroundService.restoreIfEnabled(applicationContext) } catch (_: Throwable) {}
         when (intent?.action) {
             ACTION_STOP -> { shutdown(null); return START_NOT_STICKY }
+            ACTION_WAKE -> {
+                if (!running) return START_NOT_STICKY
+                if (mode.force(AssistantMode.ACTIVE)) wakeUp()
+                return START_STICKY
+            }
             ACTION_SLEEP -> {
                 if (!running) { stopSelf(); return START_NOT_STICKY }
                 if (wakeFeature() && mode.force(AssistantMode.SLEEP)) { AppState.add("Sleep button"); goToSleep() }
@@ -182,7 +188,7 @@ class AssistantService : Service(), GeminiLive.Callback {
         return START_STICKY
     }
 
-    private fun fg(proj: Boolean) = fg(proj, if (mode.isSleeping) "Sleeping: say \"Hey Pari\"" else "Listening in the background")
+    private fun fg(proj: Boolean) = fg(proj, if (mode.isSleeping) "Sleeping: say \"Hey Mahi\"" else "Listening in the background")
 
     /** Changes only the notification text (keeps the foreground-service types as they are). */
     private fun updateNote(text: String) {
@@ -481,7 +487,7 @@ class AssistantService : Service(), GeminiLive.Callback {
             main.post { goToSleep() }
             return
         }
-        main.removeCallbacks(thinkTask); main.postDelayed(thinkTask, 900)
+        main.removeCallbacks(thinkTask); main.postDelayed(thinkTask, 450)
         // ElevenLabs speech can still be playing after Gemini finished its turn, so Gemini sends no "interrupted": the user talking stops it here.
         if (engine == VoiceEngine.ELEVEN && (tts?.busy() == true || audio?.isPlaying() == true)) { tts?.cancel(); audio?.flush() }
     }
@@ -665,7 +671,7 @@ class AssistantService : Service(), GeminiLive.Callback {
     }
 
     // ---- v2.21: sleep / wake
-    private val SLEEP_STATUS = "Sleeping: say \"Hey Pari\""
+    private val SLEEP_STATUS = "Sleeping: say \"Hey Mahi\""
 
     /** ACTIVE -> SLEEP has just been decided (mode already flipped): tear everything down on the main thread. */
     private fun goToSleep() {

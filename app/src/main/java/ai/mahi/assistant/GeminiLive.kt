@@ -116,14 +116,12 @@ class GeminiLive(
                 JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice))))
         if (thinkingLevel != null && compat < 2)
             gen.put("thinkingConfig", JSONObject().put("thinkingLevel", thinkingLevel))
-        // v2.33: the end of a sentence is judged LOW (it used to be HIGH with 550 ms: the model took a short pause for the end, answered half a
-        // sentence and then got interrupted by the rest, which looked like "not understanding"). Now it waits 800 ms of silence, which is
-        // also the server default. The start stays HIGH so a soft voice is caught, with 300 ms of padding so the first syllable is never cut.
+        // Low-latency turn detection: start stays HIGH, end switches to HIGH with 450 ms silence so replies start quickly after you stop speaking.
         val vad = JSONObject()
             .put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-            .put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
-            .put("prefixPaddingMs", 300)
-            .put("silenceDurationMs", 800)
+            .put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+            .put("prefixPaddingMs", 200)
+            .put("silenceDurationMs", 450)
         val resume = JSONObject()
         if (!resumeHandle.isNullOrEmpty()) resume.put("handle", resumeHandle)
         val setup = JSONObject()

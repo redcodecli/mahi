@@ -30,5 +30,7 @@ object AppState {
     val mode = MutableStateFlow(AssistantMode.ACTIVE)
     /** Active anime character id from [CharacterCatalog]. */
     val characterId = MutableStateFlow(CharacterCatalog.DEFAULT_ID)
+    /** True after the user taps STOP explicitly; prevents auto wake-word restart until next app open or MIC tap. */
+    @Volatile var manualStop = false
     fun add(line: String) { log.update { (it + line).takeLast(40) } }
 }

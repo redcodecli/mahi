@@ -313,16 +313,24 @@ internal fun CharacterThumb(
     }
 }
 
-/** Main Settings screen styled after the dark navy grouped-card layout. */
+/** Main Settings screen styled after the dark navy grouped-card layout. Holds all app & assistant controls in one place. */
 @Composable
 internal fun SettingsHubScreen(
     onBack: () -> Unit,
-    onOpen: (Page) -> Unit
+    onOpen: (Page) -> Unit,
+    onShareScreen: () -> Unit
 ) {
     val ctx = LocalContext.current
     val charId by AppState.characterId.collectAsState()
     val activeChar = remember(charId) { CharacterCatalog.find(charId) }
     val msgAccess by MessageAccess.state.collectAsState()
+    val liveModel by AppState.model.collectAsState()
+    val liveEngine by AppState.engine.collectAsState()
+    val switching by AppState.switching.collectAsState()
+    var selectedModel by remember(liveModel) { mutableStateOf(Prefs.liveModel(ctx)) }
+    var selectedEngine by remember(liveEngine) { mutableStateOf(VoiceEngine.saved(ctx)) }
+    var showModelPicker by remember { mutableStateOf(false) }
+    var showEnginePicker by remember { mutableStateOf(false) }
     val edgeOn = remember { EdgeGlow.load(ctx).on }
     val lockOn = remember { LockCredentialManager.isEnabled(ctx) }
     val autoOn = remember { AutoReplySettings.masterOn(ctx) && !AutoReplySettings.paused(ctx) }
@@ -331,9 +339,11 @@ internal fun SettingsHubScreen(
     val memText = remember(usedBytes) {
         if (usedBytes < 1_048_576L) "${usedBytes / 1024} KB" else "%.1f MB".format(usedBytes / 1_048_576.0)
     }
-    val voiceText = remember {
+    val voiceText = remember(selectedEngine) {
         if (VoiceEngine.effective(ctx) == VoiceEngine.ELEVEN) VoiceEngine.elevenVoiceName(ctx) else Voice.saved(ctx)
     }
+    val modelText = remember(selectedModel) { LiveModels.rules(selectedModel).label }
+    val engineText = if (selectedEngine == VoiceEngine.ELEVEN) "ElevenLabs" else "Gemini"
     val personaText = remember {
         when (PersonaMode.saved(ctx)) {
             PersonaMode.BOSS -> "Boss"
@@ -401,16 +411,82 @@ internal fun SettingsHubScreen(
             // Assistant section
             SettingsSectionLabel("Assistant")
             SettingsGroup {
-                SettingsRow(Ic.MIC, "Voice", value = voiceText) { onOpen(Page.VOICE) }
+                SettingsRow(Ic.STAR, "Voice engine", value = engineText) { showEnginePicker = !showEnginePicker; showModelPicker = false }
+                if (showEnginePicker) {
+                    listOf(
+                        Triple(VoiceEngine.GEMINI, "Gemini voice", "Fastest, built into Gemini"),
+                        Triple(VoiceEngine.ELEVEN, "ElevenLabs voice", "Female voice (needs API key)")
+                    ).forEach { (id, label, note) ->
+                        SettingsDivider()
+                        val on = selectedEngine == id
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(if (on) SetUi.HeroTop.copy(alpha = 0.65f) else Color.Transparent)
+                                .clickable {
+                                    if (VoicePick.apply(ctx, id)) {
+                                        selectedEngine = id
+                                        showEnginePicker = false
+                                    } else {
+                                        Toast.makeText(ctx, "Add your ElevenLabs API key in API key settings first", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                                .padding(horizontal = 24.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (on) SetUi.Accent else SetUi.Text)
+                                Text(note, fontSize = 11.sp, color = SetUi.Sub)
+                            }
+                            if (on) MIcon(Ic.CHECK, SetUi.Accent, 18.dp)
+                        }
+                    }
+                }
+                SettingsDivider()
+                SettingsRow(Ic.BRAIN, "AI model", value = modelText) { showModelPicker = !showModelPicker; showEnginePicker = false }
+                if (showModelPicker) {
+                    LiveModels.ALL.forEach { m ->
+                        SettingsDivider()
+                        val on = selectedModel == m.id
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(if (on) SetUi.HeroTop.copy(alpha = 0.65f) else Color.Transparent)
+                                .clickable(enabled = !switching) {
+                                    selectedModel = m.id
+                                    ModelPick.apply(ctx, m.id)
+                                    showModelPicker = false
+                                }
+                                .padding(horizontal = 24.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(m.label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (on) SetUi.Accent else SetUi.Text)
+                                Text(m.note, fontSize = 11.sp, color = SetUi.Sub)
+                            }
+                            if (on) MIcon(Ic.CHECK, SetUi.Accent, 18.dp)
+                        }
+                    }
+                }
+                SettingsDivider()
+                SettingsRow(Ic.MIC, "Voice pack", value = voiceText) { onOpen(Page.VOICE) }
                 SettingsDivider()
                 SettingsRow(Ic.HEART, "Personality", value = personaText) { onOpen(Page.PERSONA) }
                 SettingsDivider()
                 SettingsRow(Ic.BOOKMARK, "Memory", value = memText) { onOpen(Page.MEMORY) }
+                SettingsDivider()
+                SettingsRow(Ic.CHAT, "Conversation") { onOpen(Page.CHAT) }
             }
 
             // Features section
             SettingsSectionLabel("Features")
             SettingsGroup {
+                SettingsRow(Ic.CAMERA, "Camera Vision") { onOpen(Page.VISION) }
+                SettingsDivider()
+                SettingsRow(Ic.CHAT, "Chat") { onOpen(Page.CHATTXT) }
+                SettingsDivider()
+                SettingsRow(Ic.SCREEN, "Screen Share") { onShareScreen() }
+                SettingsDivider()
                 SettingsRow(Ic.PHONE_FRAME, "Edge light", value = if (edgeOn) "On" else "Off") { onOpen(Page.EDGE) }
                 SettingsDivider()
                 SettingsRow(
@@ -455,7 +531,7 @@ internal fun SettingsHubScreen(
             // System section
             SettingsSectionLabel("System")
             SettingsGroup {
-                SettingsRow(Ic.SLIDERS, "Permissions") { onOpen(Page.PERMS) }
+                SettingsRow(Ic.SHIELD, "Permissions") { onOpen(Page.PERMS) }
                 SettingsDivider()
                 SettingsRow(Ic.KEY, "API key") { onOpen(Page.KEY) }
                 SettingsDivider()
@@ -677,7 +753,7 @@ internal fun PersonalitySettingsScreen(onBack: () -> Unit) {
             SettingsGroup {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Say \"Hey Pari\" or \"Hello Pari\" to wake. Say \"Bye\" to sleep. Wake detection stays on this phone.",
+                        "Say \"Hey Mahi\" or \"Hey Pari\" to wake (hands-free when the app opens). Say \"Bye\" to sleep. Wake detection stays on this phone.",
                         fontSize = 13.sp,
                         color = SetUi.Sub
                     )

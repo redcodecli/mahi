@@ -116,14 +116,15 @@ class VoskWakeListener(
     }
 
     private fun listen(model: Model) {
-        val grammar = org.json.JSONArray(WakeCommandParser.wakePhrases.toList() + "[unk]").toString()
+        val asciiWake = WakeCommandParser.wakePhrases.filter { p -> p.all { it.code < 128 } }
+        val grammar = org.json.JSONArray(asciiWake + "[unk]").toString()
         val vosk = Recognizer(model, 16000f, grammar)
         var r: AudioRecord? = null
         try {
             r = open()
             if (r == null) { main.post { if (run) onProblem("Microphone permission is missing or the microphone is busy.", true) }; return }
             rec = r
-            info("say \"Hey Pari\"")
+            info("say \"Hey Mahi\"")
             val buf = ByteArray(1600)   // 50 ms
             var errors = 0
             while (run) {

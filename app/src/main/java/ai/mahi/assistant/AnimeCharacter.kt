@@ -855,7 +855,8 @@ fun AnimeCharacter(
     speech: () -> Float = { 0f },
     emotion: String = "calm",
     fade: Color = YasminUi.Bg,
-    profile: CharacterProfile = CharacterCatalog.DEFAULT
+    profile: CharacterProfile = CharacterCatalog.DEFAULT,
+    fillScreen: Boolean = true
 ) {
     val ctx = LocalContext.current
     val bmp = remember(resId) {
@@ -898,11 +899,15 @@ fun AnimeCharacter(
         // ease every face number towards the current mood (about 0.3 s), so a mood change melts instead of jumping
         for (q in 0 until F_N) face[q] += (goal[q] - face[q]) * 0.10f
 
-        // fit the artwork inside the canvas, centred
-        val s = minOf(size.width / rig.imgW, size.height / rig.imgH)
+        // Fill the full canvas edge-to-edge (cover) so no dark top/bottom bands ever appear for any character aspect ratio.
+        val s = if (fillScreen) maxOf(size.width / rig.imgW, size.height / rig.imgH)
+                else minOf(size.width / rig.imgW, size.height / rig.imgH)
         val fs = s * rig.faceScale
-        val offX = (size.width - rig.imgW * s) / 2f
-        val offY = (size.height - rig.imgH * s) / 2f
+        val imgW = rig.imgW * s
+        val imgH = rig.imgH * s
+        val desiredOffX = size.width * 0.5f - rig.bodyCenterX * s
+        val offX = if (imgW >= size.width) desiredOffX.coerceIn(size.width - imgW, 0f) else (size.width - imgW) * 0.5f
+        val offY = if (imgH >= size.height) ((size.height - imgH) * 0.08f).coerceIn(size.height - imgH, 0f) else (size.height - imgH) * 0.5f
 
         // ---- deformed mesh
         var k = 0
@@ -990,19 +995,24 @@ fun AnimeCharacter(
         val an = scr(rig.angerX, rig.angerY)
         drawAnger(an.x, an.y, fs, time, face[F_ANGER])
 
-        // ---- melt the borders into the app background
-        val imgW = rig.imgW * s
-        val imgH = rig.imgH * s
-        val fv = imgH * 0.10f
-        drawRect(Brush.verticalGradient(listOf(fade, Color.Transparent), startY = offY, endY = offY + fv), Offset(0f, offY), Size(size.width, fv))
-        val fb = imgH * 0.10f
-        drawRect(Brush.verticalGradient(listOf(Color.Transparent, fade), startY = offY + imgH - fb, endY = offY + imgH), Offset(0f, offY + imgH - fb), Size(size.width, fb))
-        if (offX > 1f) {
-            val fh = imgW * 0.06f
-            drawRect(Brush.horizontalGradient(listOf(fade, Color.Transparent), startX = offX, endX = offX + fh), Offset(offX, offY), Size(fh, imgH))
-            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, fade), startX = offX + imgW - fh, endX = offX + imgW), Offset(offX + imgW - fh, offY), Size(fh, imgH))
-            drawRect(fade, Offset(0f, 0f), Size(offX, size.height))
-            drawRect(fade, Offset(offX + imgW, 0f), Size(size.width - offX - imgW, size.height))
+        // ---- subtle translucent vignette at top & bottom so controls remain readable without black bars
+        if (fillScreen) {
+            val topFade = size.height * 0.14f
+            val botFade = size.height * 0.18f
+            drawRect(Brush.verticalGradient(listOf(fade.copy(alpha = 0.62f), Color.Transparent), startY = 0f, endY = topFade), Offset.Zero, Size(size.width, topFade))
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent, fade.copy(alpha = 0.72f)), startY = size.height - botFade, endY = size.height), Offset(0f, size.height - botFade), Size(size.width, botFade))
+        } else {
+            val fv = imgH * 0.10f
+            drawRect(Brush.verticalGradient(listOf(fade, Color.Transparent), startY = offY, endY = offY + fv), Offset(0f, offY), Size(size.width, fv))
+            val fb = imgH * 0.10f
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent, fade), startY = offY + imgH - fb, endY = offY + imgH), Offset(0f, offY + imgH - fb), Size(size.width, fb))
+            if (offX > 1f) {
+                val fh = imgW * 0.06f
+                drawRect(Brush.horizontalGradient(listOf(fade, Color.Transparent), startX = offX, endX = offX + fh), Offset(offX, offY), Size(fh, imgH))
+                drawRect(Brush.horizontalGradient(listOf(Color.Transparent, fade), startX = offX + imgW - fh, endX = offX + imgW), Offset(offX + imgW - fh, offY), Size(fh, imgH))
+                drawRect(fade, Offset(0f, 0f), Size(offX, size.height))
+                drawRect(fade, Offset(offX + imgW, 0f), Size(size.width - offX - imgW, size.height))
+            }
         }
 
         // ---- cherry petals drifting down from the blossom tree (top right)

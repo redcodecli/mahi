@@ -36,7 +36,7 @@ class AudioIO(private val ctx: Context, private val onMic: (ByteArray) -> Unit) 
     @Volatile private var held = 0   // bytes waiting in the jitter buffer
 
     companion object {
-        private const val PRE_ROLL = 7200   // 150 ms of 24 kHz 16-bit mono
+        private const val PRE_ROLL = 2400   // 50 ms of 24 kHz 16-bit mono for fast first-word playback
         @Volatile private var current: AudioIO? = null
         /** Called by the pitch slider: re-applies the saved pitch to the running speaker. */
         fun pitchChanged() { current?.let { it.applyPitch(it.track) } }
@@ -116,7 +116,7 @@ class AudioIO(private val ctx: Context, private val onMic: (ByteArray) -> Unit) 
             }
 
             while (run) {
-                val item = q.poll(if (!primed && preBytes > 0) 60L else 200L, TimeUnit.MILLISECONDS)
+                val item = q.poll(if (!primed && preBytes > 0) 35L else 200L, TimeUnit.MILLISECONDS)
                 if (item == null) { if (!primed && preBytes > 0) release(epoch.get()); continue }
                 val (e, raw) = item
                 val cur = epoch.get()

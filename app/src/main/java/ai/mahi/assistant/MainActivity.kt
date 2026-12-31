@@ -130,6 +130,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        AppState.manualStop = false
         ChatMemory.loadRecentLog(this)   // the saved chat comes back on every start
         MessageProcessor.start(this)   // opens the message store so the counters in Additional Settings are real
         YasminBackgroundService.restoreIfEnabled(this)   // brings the background service back if the user had it on and Android stopped it
@@ -142,7 +143,29 @@ class MainActivity : ComponentActivity() {
 
 
 
-    override fun onResume() { super.onResume(); YasminLockManager.guard(this); resumed.value = true; VisionBridge.uiResumed = true; MessageAccess.refresh(this); tick.intValue++ }
+    override fun onResume() {
+        super.onResume()
+        YasminLockManager.guard(this)
+        resumed.value = true
+        VisionBridge.uiResumed = true
+        MessageAccess.refresh(this)
+        tick.intValue++
+        maybeStartWakeWord()
+    }
+
+    /** Starts offline wake-word listening automatically on launch/resume so no Mic click is needed. */
+    private fun maybeStartWakeWord() {
+        if (AppState.running.value || AppState.manualStop) return
+        if (!Prefs.getBool(this, Prefs.WAKE_SLEEP, Prefs.WAKE_SLEEP_DEFAULT)) return
+        if (!micOk()) return
+        if (Prefs.get(this, Prefs.KEY, "").isBlank()) return
+        try {
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, AssistantService::class.java).putExtra(AssistantService.EXTRA_ASLEEP, true)
+            )
+        } catch (_: Throwable) {}
+    }
 
     override fun onPause() { resumed.value = false; VisionBridge.uiResumed = false; super.onPause() }
 
@@ -177,6 +200,7 @@ class MainActivity : ComponentActivity() {
     }
     /** Starts the assistant service on the home screen: microphone permission first, then the service. The key was already checked by the caller. */
     private fun startAssistant() {
+        AppState.manualStop = false
         if (AppState.running.value) return
         if (!micOk()) {
             val p = mutableListOf(Manifest.permission.RECORD_AUDIO)
@@ -236,7 +260,7 @@ class MainActivity : ComponentActivity() {
                 if (p == Page.HOME) {
                     Home(
                         t, engine,
-                        onMenu = { drawer = true },
+                        onSettings = { backToSettings = false; page = Page.PREFS },
                         onVoice = { voiceMenu = !voiceMenu; menu = false },
                         onModel = { menu = !menu; voiceMenu = false }
                     ) { backToSettings = false; page = it }
@@ -248,7 +272,8 @@ class MainActivity : ComponentActivity() {
                                 onOpen = { target ->
                                     backToSettings = target !in Page.SETTINGS_SUBPAGES
                                     page = target
-                                }
+                                },
+                                onShareScreen = { shareScreen() }
                             )
                             Page.AVATAR -> CharacterAvatarScreen(onBack = { page = Page.PREFS })
                             Page.PERSONA -> PersonalitySettingsScreen(onBack = { page = Page.PREFS })
@@ -305,21 +330,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // side drawer
-            AnimatedVisibility(visible = drawer, enter = fadeIn(), exit = fadeOut()) {
-                Box(Modifier.fillMaxSize().background(Color(0x99000000))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { drawer = false })
-            }
-            AnimatedVisibility(
-                visible = drawer,
-                modifier = Modifier.statusBarsPadding().padding(start = 12.dp, top = 8.dp),
-                enter = slideInHorizontally { -it } + fadeIn(),
-                exit = slideOutHorizontally { -it } + fadeOut()
-            ) {
-                Drawer(page, licensed, onShare = { drawer = false; if (licensed) shareScreen() else page = Page.LICENSE },
-                    onVoice = { drawer = false; voiceMenu = true; menu = false },
-                    onModel = { drawer = false; menu = true; voiceMenu = false }) { p -> backToSettings = false; page = if (!licensed && p in Page.LOCKED) Page.LICENSE else p; drawer = false }
-            }
+            // Side drawer removed: all items live inside Settings (opened directly from the top-left button).
 
             ModelMenu(
                 visible = menu, selected = model, locked = switching,
@@ -404,9 +415,10 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Home(t: Int, engine: String, onMenu: () -> Unit, onVoice: () -> Unit, onModel: () -> Unit, go: (Page) -> Unit) {
+    private fun Home(t: Int, engine: String, onSettings: () -> Unit, onVoice: () -> Unit, onModel: () -> Unit, go: (Page) -> Unit) {
         val ctx: Context = this@MainActivity
         val running by AppState.running.collectAsState()
+        val mode by AppState.mode.collectAsState()
         val status by AppState.status.collectAsState()
         val emotion by AppState.emotion.collectAsState()
         val level by AppState.level.collectAsState()
@@ -416,13 +428,17 @@ class MainActivity : ComponentActivity() {
         val key = remember(t) { Prefs.get(ctx, Prefs.KEY, "") }
         val art = remember(activeChar.resName) { CharacterCatalog.resIdOf(ctx, activeChar) }
 
-        val ring = if (running) emoColor(emotion) else YasminUi.Cyan
-        val glow by animateFloatAsState(if (running) 0.55f + level * 1.2f else 0.4f, label = "glow")
+        val ring = if (running && mode == AssistantMode.ACTIVE) emoColor(emotion) else YasminUi.Cyan
+        val glow by animateFloatAsState(if (running && mode == AssistantMode.ACTIVE) 0.55f + level * 1.2f else 0.4f, label = "glow")
 
         val onMic: () -> Unit = {
-            if (!running && key.isBlank()) { Toast.makeText(ctx, "Paste your API key first", Toast.LENGTH_LONG).show(); go(Page.KEY) }
-            else if (!running) startAssistant()             // v2.33: starts right here, no second page
-            else AppState.muted.value = !muted               // already running: the mic button mutes / unmutes
+            AppState.manualStop = false
+            when {
+                !running && key.isBlank() -> { Toast.makeText(ctx, "Paste your API key first", Toast.LENGTH_LONG).show(); go(Page.KEY) }
+                !running -> startAssistant()
+                mode == AssistantMode.SLEEP -> startService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_WAKE))
+                else -> AppState.muted.value = !muted
+            }
         }
 
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF020F2A), YasminUi.Bg, Color(0xFF01091C))))) {
@@ -442,9 +458,10 @@ class MainActivity : ComponentActivity() {
                 AnimeCharacter(
                     art,
                     Modifier.fillMaxSize(),
-                    speech = { if (running) AppState.speechLevel() else 0f },
-                    emotion = if (running) emotion else "calm",
-                    profile = activeChar
+                    speech = { if (running && mode == AssistantMode.ACTIVE) AppState.speechLevel() else 0f },
+                    emotion = if (running && mode == AssistantMode.ACTIVE) emotion else "calm",
+                    profile = activeChar,
+                    fillScreen = true
                 )
             }
 
@@ -456,15 +473,15 @@ class MainActivity : ComponentActivity() {
                 drawPath(path, Brush.horizontalGradient(listOf(Color.Transparent, YasminUi.Blue.copy(alpha = 0.7f), YasminUi.Cyan.copy(alpha = 0.7f), YasminUi.Blue.copy(alpha = 0.7f), Color.Transparent)), style = Stroke(width = 1.2f.dp.toPx()))
             }
 
-            // header: menu / wordmark / voice + model
+            // header: settings button / wordmark
             Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Box(
                     Modifier.align(Alignment.TopStart).size(50.dp).clip(CircleShape)
                         .background(Brush.verticalGradient(listOf(Color(0xCC0B1B3D), Color(0xCC050E22))))
                         .border(1.2.dp, Brush.linearGradient(listOf(YasminUi.Cyan, YasminUi.Blue)), CircleShape)
-                        .clickable(onClick = onMenu),
+                        .clickable(onClick = onSettings),
                     contentAlignment = Alignment.Center
-                ) { MIcon(Ic.MENU, YasminUi.Cyan, 26.dp) }
+                ) { MIcon(Ic.SLIDERS, YasminUi.Cyan, 24.dp) }
 
                 YasminWordmark(Modifier.align(Alignment.TopCenter).padding(top = 2.dp))
             }
@@ -473,10 +490,20 @@ class MainActivity : ComponentActivity() {
             Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (running) {
                     Row(Modifier.padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MChip(if (muted) "UNMUTE" else "MUTE", if (muted) YasminUi.Amber else YasminUi.Cyan) { AppState.muted.value = !muted }
-                        if (Prefs.getBool(ctx, Prefs.WAKE_SLEEP, Prefs.WAKE_SLEEP_DEFAULT) && !status.startsWith("Sleeping"))
-                            MChip("SLEEP", YasminUi.Amber) { startService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_SLEEP)) }
-                        MChip("STOP", YasminUi.Red) { startService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_STOP)) }
+                        if (mode == AssistantMode.SLEEP) {
+                            MChip("WAKE", YasminUi.Cyan) {
+                                AppState.manualStop = false
+                                startService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_WAKE))
+                            }
+                        } else {
+                            MChip(if (muted) "UNMUTE" else "MUTE", if (muted) YasminUi.Amber else YasminUi.Cyan) { AppState.muted.value = !muted }
+                            if (Prefs.getBool(ctx, Prefs.WAKE_SLEEP, Prefs.WAKE_SLEEP_DEFAULT))
+                                MChip("SLEEP", YasminUi.Amber) { startService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_SLEEP)) }
+                        }
+                        MChip("STOP", YasminUi.Red) {
+                            AppState.manualStop = true
+                            startService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_STOP))
+                        }
                     }
                 }
                 // v2.37: camera vision on the left of the mic, text chat on the right
