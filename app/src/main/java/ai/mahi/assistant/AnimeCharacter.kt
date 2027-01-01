@@ -1,17 +1,24 @@
 package ai.mahi.assistant
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.LinearGradient
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -848,6 +855,35 @@ private val SPARKS = arrayOf(
  * @param emotion the AI's current mood (set_emotion): happy, excited, calm, sad, love, surprised, angry, jealous, sulky, playful, worried.
  * @param speech 0..1 loudness of the assistant's own voice right now (0 = silent). Drives the lip-sync and the head nod.
  */
+private fun decodeCharBitmapSafe(res: android.content.res.Resources, resId: Int): Bitmap? {
+    val opts = BitmapFactory.Options().apply { inScaled = false }
+    return try {
+        BitmapFactory.decodeResource(res, resId, opts)
+    } catch (_: OutOfMemoryError) {
+        try {
+            BitmapFactory.decodeResource(res, resId, BitmapFactory.Options().apply { inScaled = false; inSampleSize = 2 })
+        } catch (_: Throwable) { null }
+    } catch (_: Throwable) { null }
+}
+
+private fun buildSoftBackdrop(src: Bitmap): Bitmap? = try {
+    val bw = 96
+    val bh = ((src.height.toFloat() / src.width.toFloat().coerceAtLeast(1f)) * bw).toInt().coerceIn(64, 180)
+    // Two-pass downsample creates a silky-smooth blur with zero RenderScript/RenderEffect dependencies (~50 KB RAM)
+    val mid = Bitmap.createScaledBitmap(src, bw * 2, bh * 2, true)
+    val tiny = Bitmap.createScaledBitmap(mid, bw, bh, true)
+    if (mid !== src && mid !== tiny) mid.recycle()
+    tiny
+} catch (_: Throwable) { null }
+
+private class PreparedCharacter(
+    val bmp: Bitmap,
+    val bgBmp: Bitmap?,
+    val rig: FaceRig,
+    val hairW: FloatArray,
+    val maskBmp: Bitmap?
+)
+
 @Composable
 fun AnimeCharacter(
     resId: Int,
@@ -859,27 +895,38 @@ fun AnimeCharacter(
     fillScreen: Boolean = true
 ) {
     val ctx = LocalContext.current
-    val bmp = remember(resId) {
-        try {
-            BitmapFactory.decodeResource(ctx.resources, resId, BitmapFactory.Options().apply { inScaled = false })
-        } catch (e: Throwable) { null }
-    } ?: return
-    val rig = remember(resId, profile.id, bmp) {
-        try { calibrateFace(bmp, profile) } catch (e: Throwable) { defaultFaceRig() }
+    // Decode and calibrate off the main thread so switching characters never freezes or drops frames.
+    var loaded by remember(resId, profile.id) { mutableStateOf<PreparedCharacter?>(null) }
+    LaunchedEffect(resId, profile.id) {
+        loaded = withContext(Dispatchers.Default) {
+            val bmp = decodeCharBitmapSafe(ctx.resources, resId) ?: return@withContext null
+            val rig = try { calibrateFace(bmp, profile) } catch (_: Throwable) { defaultFaceRig() }
+            val hairW = try { hairWeights(bmp, profile, rig) } catch (_: Throwable) { FloatArray((COLS + 1) * (ROWS + 1)) { 1f } }
+            val bgBmp = buildSoftBackdrop(bmp)
+            val maskBmp = if (!profile.hasBgMask) null else try {
+                val id = ctx.resources.getIdentifier("yasmin_bg_mask", "drawable", ctx.packageName)
+                if (id == 0) null else decodeCharBitmapSafe(ctx.resources, id)
+            } catch (_: Throwable) { null }
+            PreparedCharacter(bmp, bgBmp, rig, hairW, maskBmp)
+        }
     }
+    val prep = loaded ?: return
+    if (prep.bmp.isRecycled) return
+    val bmp = prep.bmp
+    val rig = prep.rig
+    val hairW = prep.hairW
+    val maskBmp = prep.maskBmp
+    val bgBmp = prep.bgBmp
+
     val pose = remember(resId, profile.id) { Pose() }
     val face = remember(resId, profile.id) { FloatArray(F_N) }
-    val hairW = remember(bmp, profile.id) { try { hairWeights(bmp, profile, rig) } catch (e: Throwable) { FloatArray((COLS + 1) * (ROWS + 1)) { 1f } } }
     val verts = remember { FloatArray((COLS + 1) * (ROWS + 1) * 2) }
     val paint = remember { Paint().apply { isFilterBitmap = true; isAntiAlias = true } }
+    val bgPaint = remember { Paint().apply { isFilterBitmap = true; isAntiAlias = true } }
     val tintPaint = remember { Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) } }
-    // alpha mask of the background (1 = background, 0 = the character); only applied to the matching default artwork
-    val maskBmp = remember(resId, profile.hasBgMask) {
-        if (!profile.hasBgMask) null else try {
-            val id = ctx.resources.getIdentifier("yasmin_bg_mask", "drawable", ctx.packageName)
-            if (id == 0) null else BitmapFactory.decodeResource(ctx.resources, id, BitmapFactory.Options().apply { inScaled = false })
-        } catch (e: Throwable) { null }
-    }
+    val dstRect = remember { RectF() }
+    val bgRect = remember { RectF() }
+    val seamPaint = remember { Paint().apply { isFilterBitmap = true; isAntiAlias = true; xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) } }
 
     var tick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
@@ -894,22 +941,46 @@ fun AnimeCharacter(
 
     val goal = remember(emotion) { faceTarget(emotion) }
     Canvas(modifier.clipToBounds()) {
+        if (bmp.isRecycled || size.width <= 1f || size.height <= 1f) return@Canvas
         val time = tick / 1_000_000_000f
         pose.update(time, speech())
         // ease every face number towards the current mood (about 0.3 s), so a mood change melts instead of jumping
         for (q in 0 until F_N) face[q] += (goal[q] - face[q]) * 0.10f
 
-        // Fill the full canvas edge-to-edge (cover) so no dark top/bottom bands ever appear for any character aspect ratio.
-        val s = if (fillScreen) maxOf(size.width / rig.imgW, size.height / rig.imgH)
-                else minOf(size.width / rig.imgW, size.height / rig.imgH)
+        val nc = drawContext.canvas.nativeCanvas
+
+        // ---- 1. Always-full-bleed soft blurred backdrop (same room theme edge-to-edge, zero black bars)
+        val sFill = maxOf(size.width / rig.imgW, size.height / rig.imgH)
+        val bgW = rig.imgW * sFill
+        val bgH = rig.imgH * sFill
+        val bgX = ((size.width * 0.5f - rig.bodyCenterX * sFill)).coerceIn(size.width - bgW, 0f)
+        val bgY = ((size.height - bgH) * 0.12f).coerceIn(size.height - bgH, 0f)
+        bgRect.set(bgX, bgY, bgX + bgW, bgY + bgH)
+        if (fillScreen && bgBmp != null && !bgBmp.isRecycled) {
+            try { nc.drawBitmap(bgBmp, null, bgRect, bgPaint) } catch (_: Throwable) {}
+        }
+
+        // ---- 2. Balanced character scale: natural full-body size (never zoomed/oversized)
+        val sFit = minOf(size.width / rig.imgW, size.height / rig.imgH)
+        val aspect = rig.imgW / rig.imgH.coerceAtLeast(1f)
+        val s = if (!fillScreen) {
+            sFit
+        } else {
+            val boost = when {
+                aspect > 0.95f -> 1.24f   // wider square artwork (e.g. Sakura kimono)
+                aspect > 0.65f -> 1.06f   // 3:4 portrait characters
+                else -> 1.00f             // tall portrait (default Mahi)
+            }
+            (sFit * boost).coerceAtMost(sFill)
+        }
         val fs = s * rig.faceScale
         val imgW = rig.imgW * s
         val imgH = rig.imgH * s
         val desiredOffX = size.width * 0.5f - rig.bodyCenterX * s
         val offX = if (imgW >= size.width) desiredOffX.coerceIn(size.width - imgW, 0f) else (size.width - imgW) * 0.5f
-        val offY = if (imgH >= size.height) ((size.height - imgH) * 0.08f).coerceIn(size.height - imgH, 0f) else (size.height - imgH) * 0.5f
+        val offY = if (imgH >= size.height) ((size.height - imgH) * 0.08f).coerceIn(size.height - imgH, 0f) else (size.height - imgH) * 0.44f
 
-        // ---- deformed mesh
+        // ---- 3. Deformed mesh (with safe static fallback on driver issues)
         var k = 0
         for (r in 0..ROWS) {
             val y = rig.imgH * r / ROWS
@@ -920,16 +991,22 @@ fun AnimeCharacter(
                 verts[k++] = offY + (y + pose.dy) * s
             }
         }
-        drawContext.canvas.nativeCanvas.drawBitmapMesh(bmp, COLS, ROWS, verts, 0, null, 0, paint)
+        try {
+            nc.drawBitmapMesh(bmp, COLS, ROWS, verts, 0, null, 0, paint)
+        } catch (_: Throwable) {
+            dstRect.set(offX, offY, offX + imgW, offY + imgH)
+            try { nc.drawBitmap(bmp, null, dstRect, paint) } catch (_: Throwable) {}
+        }
 
         // ---- slowly changing colour filter on the background only (only for artworks with matching mask)
-        if (maskBmp != null) {
-            val nc = drawContext.canvas.nativeCanvas
-            val layer = nc.saveLayerAlpha(offX, offY, offX + rig.imgW * s, offY + rig.imgH * s, 84)
-            nc.drawBitmapMesh(maskBmp, COLS, ROWS, verts, 0, null, 0, paint)
-            tintPaint.color = tintAt(time).toArgb()
-            nc.drawRect(0f, 0f, size.width, size.height, tintPaint)
-            nc.restoreToCount(layer)
+        if (maskBmp != null && !maskBmp.isRecycled) {
+            try {
+                val layer = nc.saveLayerAlpha(offX, offY, offX + imgW, offY + imgH, 84)
+                nc.drawBitmapMesh(maskBmp, COLS, ROWS, verts, 0, null, 0, paint)
+                tintPaint.color = tintAt(time).toArgb()
+                nc.drawRect(0f, 0f, size.width, size.height, tintPaint)
+                nc.restoreToCount(layer)
+            } catch (_: Throwable) {}
         }
 
         // ---- face: everything below follows the deformed picture, so it moves with the head
@@ -995,12 +1072,41 @@ fun AnimeCharacter(
         val an = scr(rig.angerX, rig.angerY)
         drawAnger(an.x, an.y, fs, time, face[F_ANGER])
 
-        // ---- subtle translucent vignette at top & bottom so controls remain readable without black bars
+        // ---- seamlessly blend character image borders into the blurred backdrop + subtle top/bottom scrim for controls
         if (fillScreen) {
+            if (bgBmp != null && !bgBmp.isRecycled) {
+                // Feather top edge where character image starts inside the screen
+                if (offY > 1f) {
+                    val seam = (imgH * 0.08f).coerceAtLeast(36f)
+                    val topEnd = (offY + seam).coerceAtMost(size.height)
+                    try {
+                        val layer = nc.saveLayer(0f, offY - 1f, size.width, topEnd, null)
+                        nc.drawBitmap(bgBmp, null, bgRect, bgPaint)
+                        seamPaint.shader = LinearGradient(0f, offY, 0f, topEnd, android.graphics.Color.BLACK, android.graphics.Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                        nc.drawRect(0f, offY - 1f, size.width, topEnd, seamPaint)
+                        seamPaint.shader = null
+                        nc.restoreToCount(layer)
+                    } catch (_: Throwable) {}
+                }
+                // Feather bottom edge where character image ends inside the screen
+                val imgBot = offY + imgH
+                if (imgBot < size.height - 1f) {
+                    val seam = (imgH * 0.08f).coerceAtLeast(36f)
+                    val botStart = (imgBot - seam).coerceAtLeast(0f)
+                    try {
+                        val layer = nc.saveLayer(0f, botStart, size.width, imgBot + 1f, null)
+                        nc.drawBitmap(bgBmp, null, bgRect, bgPaint)
+                        seamPaint.shader = LinearGradient(0f, botStart, 0f, imgBot, android.graphics.Color.TRANSPARENT, android.graphics.Color.BLACK, Shader.TileMode.CLAMP)
+                        nc.drawRect(0f, botStart, size.width, imgBot + 1f, seamPaint)
+                        seamPaint.shader = null
+                        nc.restoreToCount(layer)
+                    } catch (_: Throwable) {}
+                }
+            }
             val topFade = size.height * 0.14f
             val botFade = size.height * 0.18f
-            drawRect(Brush.verticalGradient(listOf(fade.copy(alpha = 0.62f), Color.Transparent), startY = 0f, endY = topFade), Offset.Zero, Size(size.width, topFade))
-            drawRect(Brush.verticalGradient(listOf(Color.Transparent, fade.copy(alpha = 0.72f)), startY = size.height - botFade, endY = size.height), Offset(0f, size.height - botFade), Size(size.width, botFade))
+            drawRect(Brush.verticalGradient(listOf(fade.copy(alpha = 0.58f), Color.Transparent), startY = 0f, endY = topFade), Offset.Zero, Size(size.width, topFade))
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent, fade.copy(alpha = 0.68f)), startY = size.height - botFade, endY = size.height), Offset(0f, size.height - botFade), Size(size.width, botFade))
         } else {
             val fv = imgH * 0.10f
             drawRect(Brush.verticalGradient(listOf(fade, Color.Transparent), startY = offY, endY = offY + fv), Offset(0f, offY), Size(size.width, fv))

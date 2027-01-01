@@ -66,21 +66,21 @@ import kotlin.math.sin
 
 /** Colours of the Yasmin look: near-black background, deep-blue glass cards, cyan / blue / violet accents. */
 object YasminUi {
-    val Bg = Color(0xFF010713)          // deep midnight navy
-    val Card = Color(0xFF071228)
-    val CardHi = Color(0xFF0B1B3D)
-    val Line = Color(0xFF16336E)        // blue hairline
-    val Cyan = Color(0xFF38B6FF)        // neon blue (main accent)
+    val Bg = Color(0xFF060E1A)          // deep midnight navy (unified with Settings)
+    val Card = Color(0xFF0F1A2A)
+    val CardHi = Color(0xFF0D2842)
+    val Line = Color(0xFF1E2D43)        // clean hairline border
+    val Cyan = Color(0xFF00D2F2)        // bright cyan accent (unified with Settings)
     val Blue = Color(0xFF2F6BFF)        // electric blue
     val Violet = Color(0xFF8A6CFF)      // soft violet
-    val Text = Color(0xFFEAF2FF)        // cool white
-    val Muted = Color(0xFF8DA2C8)
+    val Text = Color(0xFFF2F6FC)        // crisp white
+    val Muted = Color(0xFF7D93AE)
     val Dim = Color(0xFF4A5B80)
     val Green = Color(0xFF63D6A0)
     val Amber = Color(0xFFF0BE6A)
     val Red = Color(0xFFEA6F66)
     val Gold = Cyan
-    val GoldBrush = Brush.linearGradient(listOf(Color(0xFF7FD6FF), Color(0xFF2F8BFF), Color(0xFF2F4BFF)))
+    val GoldBrush = Brush.linearGradient(listOf(Color(0xFF7FD6FF), Color(0xFF00D2F2), Color(0xFF2F6BFF)))
 }
 
 @Composable
@@ -314,10 +314,10 @@ fun YasminLogo(dp: Dp) {
 
 @Composable
 fun GlassCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(26.dp)
+    val shape = RoundedCornerShape(22.dp)
     val base = modifier.clip(shape)
-        .background(Brush.verticalGradient(listOf(YasminUi.CardHi, YasminUi.Card)))
-        .border(1.dp, Brush.linearGradient(listOf(YasminUi.Cyan.copy(alpha = 0.38f), YasminUi.Line, YasminUi.Blue.copy(alpha = 0.22f))), shape)
+        .background(YasminUi.Card)
+        .border(1.dp, YasminUi.Line, shape)
     Box(if (onClick != null) base.clickable(onClick = onClick) else base) { content() }
 }
 

@@ -368,7 +368,7 @@ fun VisionPage(onStartAssistant: () -> Unit = {}, onStopAssistant: () -> Unit = 
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Camera Vision", fontSize = 28.sp, fontFamily = FontFamily.Serif, color = YasminUi.Text, modifier = Modifier.padding(top = 4.dp))
+        Spacer(Modifier.height(2.dp))
 
         Box(Modifier.fillMaxWidth().height(380.dp).clip(RoundedCornerShape(22.dp)).background(YasminUi.Card), contentAlignment = Alignment.Center) {
             if (hasPerm) {
@@ -474,7 +474,7 @@ fun ChatTextPage() {
 
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 18.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Chat", fontSize = 28.sp, fontFamily = FontFamily.Serif, color = YasminUi.Text)
+            Spacer(Modifier.height(2.dp))
             MChip("CLEAR", YasminUi.Amber, enabled = msgs.isNotEmpty() && !busy) { msgs.clear() }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {

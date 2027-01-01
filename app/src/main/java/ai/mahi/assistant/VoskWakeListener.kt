@@ -83,9 +83,15 @@ class VoskWakeListener(
         run = true
         worker = thread(name = "yasmin-vosk", isDaemon = true) {
             var model: Model? = null
+            var backoffMs = 15_000L
             while (run && model == null) {
                 if (!WakeModel.installed(ctx)) info("downloading voice model, please wait")
-                model = try { WakeModel.get(ctx) } catch (e: Throwable) { info("voice model unavailable, retrying"); pause(15000); null }
+                model = try { WakeModel.get(ctx) } catch (e: Throwable) {
+                    info("voice model unavailable, tap Mic or wait")
+                    pause(backoffMs)
+                    backoffMs = (backoffMs * 2L).coerceAtMost(60_000L)
+                    null
+                }
             }
             if (run && model != null) try { listen(model) }
             catch (e: Throwable) { main.post { if (run) onProblem("Listener failed: ${e.message}", true) } }

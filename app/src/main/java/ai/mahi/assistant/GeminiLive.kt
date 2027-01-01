@@ -186,7 +186,9 @@ class GeminiLive(
         j.optJSONObject("goAway")?.let { g -> cb.onGoAway(parseMillis(g.optString("timeLeft"))) }
     }
 
-    private fun send(o: JSONObject) { ws?.send(o.toString()) }
+    private fun send(o: JSONObject) {
+        try { ws?.send(o.toString()) } catch (_: Throwable) {}
+    }
 
     /** "50s" or "1.5s" to milliseconds; anything unreadable counts as 5 s. */
     private fun parseMillis(t: String): Long {

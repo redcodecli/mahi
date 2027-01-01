@@ -164,7 +164,7 @@ fun LockSettingsPage() {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Security / Custom Lock", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+        Spacer(Modifier.height(2.dp))
 
         when (step) {
             "VERIFY" -> LockPanel {

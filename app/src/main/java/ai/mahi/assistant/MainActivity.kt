@@ -213,6 +213,12 @@ class MainActivity : ComponentActivity() {
     private fun safeStart(intent: Intent) {
         try { startActivity(intent) } catch (_: Exception) { Toast.makeText(this, "Could not open this screen on your device", Toast.LENGTH_SHORT).show() }
     }
+    private fun safeStartService(intent: Intent, foreground: Boolean = false) {
+        try {
+            if (foreground) ContextCompat.startForegroundService(this, intent)
+            else startService(intent)
+        } catch (_: Throwable) {}
+    }
     private fun appInfo() = safeStart(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     private fun versionName(): String = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
 
@@ -255,7 +261,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        Box(Modifier.fillMaxSize().background(if (page in Page.FULLSCREEN_SETTINGS) SetUi.Bg else YasminUi.Bg)) {
+        Box(Modifier.fillMaxSize().background(SetUi.Bg)) {
             Crossfade(targetState = page, label = "page", modifier = Modifier.fillMaxSize()) { p ->
                 if (p == Page.HOME) {
                     Home(
@@ -290,16 +296,13 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } else {
-                    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                        YasminTopBar(
-                            left = Ic.BACK,
-                            onLeft = {
+                    Column(Modifier.fillMaxSize().background(SetUi.Bg).statusBarsPadding().navigationBarsPadding()) {
+                        SettingsHeader(
+                            title = p.title,
+                            onBack = {
                                 if (backToSettings) { backToSettings = false; page = Page.PREFS }
                                 else page = Page.HOME
-                            },
-                            online = online, label = statusLabel(running, online, switching, AppState.mode.collectAsState().value), running = running,
-                            onBolt = { menu = !menu; voiceMenu = false },
-                            onVoice = { voiceMenu = !voiceMenu; menu = false }
+                            }
                         )
                         Box(Modifier.weight(1f)) {
                             when (if (!licensed && p in Page.LOCKED) Page.LICENSE else p) {
@@ -307,9 +310,9 @@ class MainActivity : ComponentActivity() {
                                 Page.LICENSE -> {}
                                 Page.VISION -> VisionPage(
                                     onStartAssistant = { startAssistant() },
-                                    onStopAssistant = { startService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_STOP)) },
+                                    onStopAssistant = { safeStartService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_STOP)) },
                                     onClose = {
-                                        page = Page.HOME
+                                        if (backToSettings) { backToSettings = false; page = Page.PREFS } else page = Page.HOME
                                         // the camera was opened by voice while another app was in front: go back to that app
                                         if (VisionBridge.openedFromOutside) { VisionBridge.openedFromOutside = false; moveTaskToBack(true) }
                                     }
@@ -436,7 +439,7 @@ class MainActivity : ComponentActivity() {
             when {
                 !running && key.isBlank() -> { Toast.makeText(ctx, "Paste your API key first", Toast.LENGTH_LONG).show(); go(Page.KEY) }
                 !running -> startAssistant()
-                mode == AssistantMode.SLEEP -> startService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_WAKE))
+                mode == AssistantMode.SLEEP -> safeStartService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_WAKE))
                 else -> AppState.muted.value = !muted
             }
         }
@@ -493,16 +496,16 @@ class MainActivity : ComponentActivity() {
                         if (mode == AssistantMode.SLEEP) {
                             MChip("WAKE", YasminUi.Cyan) {
                                 AppState.manualStop = false
-                                startService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_WAKE))
+                                safeStartService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_WAKE))
                             }
                         } else {
                             MChip(if (muted) "UNMUTE" else "MUTE", if (muted) YasminUi.Amber else YasminUi.Cyan) { AppState.muted.value = !muted }
                             if (Prefs.getBool(ctx, Prefs.WAKE_SLEEP, Prefs.WAKE_SLEEP_DEFAULT))
-                                MChip("SLEEP", YasminUi.Amber) { startService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_SLEEP)) }
+                                MChip("SLEEP", YasminUi.Amber) { safeStartService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_SLEEP)) }
                         }
                         MChip("STOP", YasminUi.Red) {
                             AppState.manualStop = true
-                            startService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_STOP))
+                            safeStartService(Intent(ctx, AssistantService::class.java).setAction(AssistantService.ACTION_STOP))
                         }
                     }
                 }
@@ -561,16 +564,17 @@ class MainActivity : ComponentActivity() {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(title, fontSize = 28.sp, fontFamily = FontFamily.Serif, letterSpacing = 0.5.sp, color = YasminUi.Text, modifier = Modifier.padding(top = 4.dp))
+            Spacer(Modifier.height(2.dp))
             content()
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(20.dp))
         }
     }
 
     @Composable
     private fun Panel(content: @Composable () -> Unit) {
+        val shape = RoundedCornerShape(22.dp)
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(YasminUi.Card).padding(16.dp),
+            Modifier.fillMaxWidth().clip(shape).background(SetUi.Card).border(1.dp, SetUi.CardBorder, shape).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) { content() }
     }
@@ -1323,16 +1327,10 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 21.sp)
+        Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 21.sp, color = SetUi.Text)
             Spacer(Modifier.width(10.dp))
-            Switch(
-                checked = checked, onCheckedChange = onChange,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color(0xFF1A1305), checkedTrackColor = YasminUi.Cyan,
-                    uncheckedThumbColor = YasminUi.Muted, uncheckedTrackColor = YasminUi.Card, uncheckedBorderColor = YasminUi.Line
-                )
-            )
+            CyanPillSwitch(checked = checked, onCheckedChange = onChange)
         }
     }
 

@@ -2,6 +2,8 @@ package ai.mahi.assistant
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -82,7 +84,7 @@ internal fun AutomationPage(active: Boolean, onAppInfo: () -> Unit, onStartServi
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Automation", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+        Spacer(Modifier.height(2.dp))
 
         // ---------------------------------------------------------------- 1. status
         APanel {
@@ -371,9 +373,11 @@ private fun Divider() {
 
 @Composable
 private fun APanel(content: @Composable () -> Unit) {
-    GlassCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
-    }
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(SetUi.Card).border(1.dp, SetUi.CardBorder, shape).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) { content() }
 }
 
 @Composable
@@ -381,15 +385,9 @@ private fun ANote(text: String, color: Color = YasminUi.Amber) = Text(text, font
 
 @Composable
 private fun ASwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), fontSize = 13.sp)
+    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), fontSize = 13.sp, color = SetUi.Text)
         Spacer(Modifier.width(10.dp))
-        Switch(
-            checked = checked, onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White, checkedTrackColor = YasminUi.Blue,
-                uncheckedThumbColor = YasminUi.Muted, uncheckedTrackColor = YasminUi.Card, uncheckedBorderColor = YasminUi.Line
-            )
-        )
+        CyanPillSwitch(checked = checked, onCheckedChange = onChange)
     }
 }

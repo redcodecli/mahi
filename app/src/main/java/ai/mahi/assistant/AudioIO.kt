@@ -36,7 +36,8 @@ class AudioIO(private val ctx: Context, private val onMic: (ByteArray) -> Unit) 
     @Volatile private var held = 0   // bytes waiting in the jitter buffer
 
     companion object {
-        private const val PRE_ROLL = 2400   // 50 ms of 24 kHz 16-bit mono for fast first-word playback
+        private const val PRE_ROLL_FAST = 2400   // 50 ms of 24 kHz 16-bit mono for fast first-word playback
+        private const val PRE_ROLL_SAFE = 7200   // 150 ms fallback if slow network causes repeated underruns
         @Volatile private var current: AudioIO? = null
         /** Called by the pitch slider: re-applies the saved pitch to the running speaker. */
         fun pitchChanged() { current?.let { it.applyPitch(it.track) } }
@@ -90,6 +91,7 @@ class AudioIO(private val ctx: Context, private val onMic: (ByteArray) -> Unit) 
             // then starts; a chunk that stops arriving flushes what was collected after 60 ms.
             val pre = ArrayList<ByteArray>()
             var preBytes = 0
+            var preRollTarget = PRE_ROLL_FAST
             var primed = false
             var lastUnderrun = 0
             var noiseMuted = 0
@@ -107,7 +109,15 @@ class AudioIO(private val ctx: Context, private val onMic: (ByteArray) -> Unit) 
                 }
                 if (Build.VERSION.SDK_INT >= 24) try {
                     val u = track?.underrunCount ?: 0
-                    if (u > lastUnderrun) { AppState.add("Audio: speaker ran dry (underrun #$u), network too slow for a moment"); lastUnderrun = u }
+                    if (u > lastUnderrun) {
+                        lastUnderrun = u
+                        if (u >= 3 && preRollTarget < PRE_ROLL_SAFE) {
+                            preRollTarget = PRE_ROLL_SAFE
+                            AppState.add("Audio: switching to smooth buffer (network jitter detected)")
+                        } else if (u == 1) {
+                            AppState.add("Audio: speaker ran dry (underrun #$u), network too slow for a moment")
+                        }
+                    }
                 } catch (_: Exception) {}
             }
             fun release(e: Int) {
@@ -146,7 +156,7 @@ class AudioIO(private val ctx: Context, private val onMic: (ByteArray) -> Unit) 
                 if (primed) emit(b, e)
                 else {
                     pre.add(b); preBytes += b.size; held = preBytes
-                    if (preBytes >= PRE_ROLL) release(e)
+                    if (preBytes >= preRollTarget) release(e)
                 }
             }
         }

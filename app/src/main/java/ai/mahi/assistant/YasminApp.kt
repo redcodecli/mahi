@@ -6,10 +6,10 @@ import android.app.Application
 class YasminApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        Prefs.migrateDefaults(this)   // v2.33: Gemini 3.1 Flash Live + Leda voice become the active choice once
-        AppState.characterId.value = CharacterCatalog.savedId(this)
-        ReplySettings.init(this)
-        YasminLockManager.init(this)
-        EdgeGlow.init(this)   // v2.38: the glow around the screen edge while Yasmin is on
+        try { Prefs.migrateDefaults(this) } catch (_: Throwable) {}   // v2.33: Gemini 3.1 Flash Live + Leda voice become the active choice once
+        try { AppState.characterId.value = CharacterCatalog.savedId(this) } catch (_: Throwable) {}
+        try { ReplySettings.init(this) } catch (_: Throwable) {}
+        try { YasminLockManager.init(this) } catch (_: Throwable) {}
+        try { EdgeGlow.init(this) } catch (_: Throwable) {}   // v2.38: the glow around the screen edge while Yasmin is on
     }
 }

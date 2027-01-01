@@ -230,7 +230,7 @@ private fun SettingsToggleRow(
 }
 
 @Composable
-private fun CyanPillSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+internal fun CyanPillSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val track by animateColorAsState(if (checked) SetUi.Accent else SetUi.SwitchOff, label = "sw-track")
     val thumbX by animateDpAsState(if (checked) 24.dp else 4.dp, label = "sw-thumb")
     Box(
@@ -271,9 +271,9 @@ internal fun CharacterThumb(
 ) {
     val ctx = LocalContext.current
     val bmp = remember(profile.resName) {
-        try {
-            val id = CharacterCatalog.resIdOf(ctx, profile)
-            if (id == 0) null else BitmapFactory.decodeResource(
+        val id = CharacterCatalog.resIdOf(ctx, profile)
+        if (id == 0) null else try {
+            BitmapFactory.decodeResource(
                 ctx.resources,
                 id,
                 BitmapFactory.Options().apply {
@@ -281,6 +281,14 @@ internal fun CharacterThumb(
                     inSampleSize = if (profile.isDefault) 2 else 4
                 }
             )
+        } catch (_: OutOfMemoryError) {
+            try {
+                BitmapFactory.decodeResource(
+                    ctx.resources,
+                    id,
+                    BitmapFactory.Options().apply { inScaled = false; inSampleSize = 8 }
+                )
+            } catch (_: Throwable) { null }
         } catch (_: Throwable) { null }
     }
     Box(
@@ -289,7 +297,7 @@ internal fun CharacterThumb(
             .background(SetUi.HeroTop)
             .then(if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, shape) else Modifier)
     ) {
-        if (bmp != null) {
+        if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
             val img = remember(bmp) { bmp.asImageBitmap() }
             Canvas(Modifier.fillMaxSize()) {
                 val w = bmp.width.toFloat()
@@ -398,8 +406,8 @@ internal fun SettingsHubScreen(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        "Appearance & avatar • ${activeChar.name}",
-                        fontSize = 13.sp,
+                        "Appearance & avatar",
+                        fontSize = 14.sp,
                         color = SetUi.HeroSub,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
