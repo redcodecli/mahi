@@ -22,6 +22,8 @@ class AssistantService : Service(), GeminiLive.Callback {
         const val ACTION_START = "ai.mahi.START"
         const val ACTION_STOP = "ai.mahi.STOP"
         const val ACTION_WAKE = "ai.mahi.WAKE"
+        const val ACTION_PAUSE_MIC = "ai.mahi.PAUSE_MIC"
+        const val ACTION_RESUME_MIC = "ai.mahi.RESUME_MIC"
         /** v2.31: put Yasmin to sleep right now (button on the main screen / notification). */
         const val ACTION_SLEEP = "ai.mahi.SLEEP"
         const val ACTION_PROJ = "ai.mahi.PROJ"
@@ -110,6 +112,28 @@ class AssistantService : Service(), GeminiLive.Callback {
             ACTION_WAKE -> {
                 if (!running) return START_NOT_STICKY
                 if (mode.force(AssistantMode.ACTIVE)) wakeUp()
+                return START_STICKY
+            }
+            ACTION_PAUSE_MIC -> {
+                if (!running) return START_NOT_STICKY
+                AppState.micPausedForEnroll = true
+                wakeListener?.stop(); wakeListener = null
+                if (mode.isActive && wakeFeature()) { mode.force(AssistantMode.SLEEP); enterSleepMachinery(startWake = false) }
+                AppState.wakeHeard.value = ""
+                AppState.status.value = "Mic paused for voice recording"
+                return START_STICKY
+            }
+            ACTION_RESUME_MIC -> {
+                AppState.micPausedForEnroll = false
+                if (!running) return START_NOT_STICKY
+                if (mode.isSleeping && audio == null && live == null) {
+                    val sg = gen
+                    main.postDelayed({
+                        if (running && mode.isSleeping && !AppState.micPausedForEnroll && gen == sg && audio == null && live == null) {
+                            startWakeListener()
+                        }
+                    }, 300L)
+                }
                 return START_STICKY
             }
             ACTION_SLEEP -> {
@@ -685,7 +709,7 @@ class AssistantService : Service(), GeminiLive.Callback {
      * Everything that must stop while asleep, then the wake-word listener is the only microphone user.
      * Order matters: Gemini session and AudioIO (the other microphone owner) are fully closed BEFORE the recogniser starts.
      */
-    private fun enterSleepMachinery() {
+    private fun enterSleepMachinery(startWake: Boolean = true) {
         gen++                                         // pending tool results, screen-frame loop and queued prompt builds are now stale
         cancelConnect()
         main.removeCallbacks(thinkTask); main.removeCallbacks(refreshTask)
@@ -706,13 +730,15 @@ class AssistantService : Service(), GeminiLive.Callback {
         AppState.status.value = SLEEP_STATUS
         try { wake?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
         updateNote(SLEEP_STATUS)
-        // Give Android/OEM audio HAL 350 ms to finish switching back to MODE_NORMAL and releasing the mic
-        val sleepGen = gen
-        main.postDelayed({
-            if (running && mode.isSleeping && gen == sleepGen && audio == null && live == null) {
-                startWakeListener()
-            }
-        }, 350L)
+        if (startWake && !AppState.micPausedForEnroll) {
+            // Give Android/OEM audio HAL 350 ms to finish switching back to MODE_NORMAL and releasing the mic
+            val sleepGen = gen
+            main.postDelayed({
+                if (running && mode.isSleeping && !AppState.micPausedForEnroll && gen == sleepGen && audio == null && live == null) {
+                    startWakeListener()
+                }
+            }, 350L)
+        }
     }
 
     private fun startWakeListener() {
@@ -813,6 +839,8 @@ class AssistantService : Service(), GeminiLive.Callback {
         wake = null
         AppState.running.value = false
         AppState.level.value = 0f
+        AppState.wakeHeard.value = ""
+        AppState.micPausedForEnroll = false
         AppState.status.value = msg ?: "Stopped"
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

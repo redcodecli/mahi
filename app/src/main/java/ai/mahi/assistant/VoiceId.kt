@@ -74,7 +74,7 @@ object VoiceId {
     private const val END_SILENCE = 50     // 500 ms quiet ends an utterance (300 ms cut normal sentences at their pauses into pieces too short to judge)
     private const val HOLD_FRAMES = 30     // ignore 300 ms after Yasmin stops speaking (room echo)
     private const val CHUNK = 200          // enrollment samples are cut into ~2 s pieces
-    private const val MIN_ENROLL_FRAMES = 300
+    private const val MIN_ENROLL_FRAMES = 220
     private const val EXPIRY_MS = 120_000L // a verdict older than this counts as "not verified"
     private const val PENDING_FRAMES = 30  // 0.3 s of speech = a real utterance has started (clicks and coughs are shorter)
     private const val MAGIC = 0x4D595256
@@ -251,15 +251,28 @@ object VoiceId {
     /** Common checks before the mic is opened. Writes the reason into [out] and returns false when recording is not possible. */
     private fun micReady(app: Context, out: MutableStateFlow<String>): Boolean {
         if (enrolling.value) return false
-        if (AppState.running.value) { out.value = "Stop Mahi first, then record."; return false }
         if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             out.value = "Allow the microphone first (Permissions page)."; return false
         }
         return true
     }
 
+    private fun pauseAssistantMic(app: Context): Boolean {
+        if (!AppState.running.value) return false
+        return try {
+            app.startService(android.content.Intent(app, AssistantService::class.java).setAction(AssistantService.ACTION_PAUSE_MIC))
+            true
+        } catch (_: Throwable) { false }
+    }
+
+    private fun resumeAssistantMic(app: Context) {
+        try {
+            app.startService(android.content.Intent(app, AssistantService::class.java).setAction(AssistantService.ACTION_RESUME_MIC))
+        } catch (_: Throwable) {}
+    }
+
     /**
-     * Records [secs] seconds from the mic with the same capture chain as the live assistant and returns only the speech frames
+     * Records [secs] seconds from the mic (automatically trying MIC -> DEFAULT -> VOICE_COMMUNICATION) and returns only the speech frames
      * (MFCC). Throws IllegalStateException with a readable message when the mic is busy or nothing was recorded.
      */
     @SuppressLint("MissingPermission")
@@ -269,16 +282,29 @@ object VoiceId {
         var ns: NoiseSuppressor? = null
         try {
             val minIn = AudioRecord.getMinBufferSize(SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            val r = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION, SR,
-                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, max(minIn, 3200) * 2
+            val sources = intArrayOf(
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.DEFAULT,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION
             )
+            var r: AudioRecord? = null
+            for (src in sources) {
+                var cand: AudioRecord? = null
+                try {
+                    cand = AudioRecord(src, SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, max(minIn, 3200) * 2)
+                    if (cand.state == AudioRecord.STATE_INITIALIZED) {
+                        cand.startRecording()
+                        if (cand.recordingState == AudioRecord.RECORDSTATE_RECORDING) { r = cand; break }
+                    }
+                    try { cand.release() } catch (_: Exception) {}
+                } catch (_: Exception) {
+                    try { cand?.release() } catch (_: Exception) {}
+                }
+            }
+            if (r == null) throw IllegalStateException("The microphone is busy")
             rec = r
-            if (r.state != AudioRecord.STATE_INITIALIZED) throw IllegalStateException("The microphone is busy")
-            // same capture chain as the live assistant (AudioIO), so samples and live speech look alike
             if (AcousticEchoCanceler.isAvailable()) aec = try { AcousticEchoCanceler.create(r.audioSessionId)?.apply { enabled = true } } catch (_: Exception) { null }
             if (NoiseSuppressor.isAvailable()) ns = try { NoiseSuppressor.create(r.audioSessionId)?.apply { enabled = true } } catch (_: Exception) { null }
-            r.startRecording()
             val front = Front()
             val feats = ArrayList<DoubleArray>()
             val energy = ArrayList<Double>()
@@ -293,7 +319,7 @@ object VoiceId {
                 front.push(buf, n) { fv, en -> feats.add(fv); energy.add(en) }
                 progress("Recording... " + ((end - now) / 1000L + 1L) + " s left. Keep reading.")
             }
-            if (energy.size < 100) throw IllegalStateException("No audio was recorded")
+            if (energy.size < 80) throw IllegalStateException("No audio was recorded")
             // the first 0.4 s holds the button tap and the breath before speaking: not part of the voice
             val from = min(TRIM_FRAMES, energy.size / 4)
             val sorted = energy.subList(from, energy.size).sorted()
@@ -309,7 +335,7 @@ object VoiceId {
         }
     }
 
-    /** Records one voice sample (SAMPLE_SECONDS) while the person reads the on-screen Bengali text, and adds it to the saved voiceprint. */
+    /** Records one voice sample (SAMPLE_SECONDS) while the person reads the on-screen Hindi/English text, and adds it to the saved voiceprint. */
     fun recordSample(c: Context) {
         val app = c.applicationContext
         if (!micReady(app, enrollMsg)) return
@@ -317,9 +343,11 @@ object VoiceId {
         val ids = existing.map { it.sample }.distinct()
         if (ids.size >= MAX_SAMPLES) { enrollMsg.value = "Maximum $MAX_SAMPLES samples. Reset to start again."; return }
         enrolling.value = true
-        enrollMsg.value = "Read the Hindi / English text on the screen aloud..."
+        val paused = pauseAssistantMic(app)
+        enrollMsg.value = if (paused) "Preparing microphone…" else "Read the Hindi / English text on the screen aloud..."
         thread(name = "yasmin-enroll", isDaemon = true) {
             try {
+                if (paused) Thread.sleep(500)
                 val voiced = captureVoiced(SAMPLE_SECONDS) { enrollMsg.value = it }
                 if (voiced.size < MIN_ENROLL_FRAMES) {
                     enrollMsg.value = "Not enough speech heard (" + voiced.size / 100 + " s). Try again: closer to the mic, in a quiet place, and keep reading."
@@ -336,13 +364,14 @@ object VoiceId {
             } catch (e: Exception) {
                 enrollMsg.value = "Recording failed: " + (e.message ?: "unknown error")
             } finally {
+                if (paused) resumeAssistantMic(app)
                 enrolling.value = false
             }
         }
     }
 
     /**
-     * Test: records TEST_SECONDS while a Bengali text is read (by the Owner, or by another person to check rejection), scores it against
+     * Test: records TEST_SECONDS while a Hindi/English text is read (by the Owner, or by another person to check rejection), scores it against
      * the voiceprint with exactly the live-check maths and compares the score with the slider. The result does not change who.value.
      */
     fun testVoice(c: Context) {
@@ -352,9 +381,11 @@ object VoiceId {
         if (m == null) { testMsg.value = "Record at least $MIN_SAMPLES samples first."; return }
         enrolling.value = true
         testPct.value = -1
-        testMsg.value = "Read the Hindi / English text on the screen aloud..."
+        val paused = pauseAssistantMic(app)
+        testMsg.value = if (paused) "Preparing microphone…" else "Read the Hindi / English text on the screen aloud..."
         thread(name = "yasmin-voicetest", isDaemon = true) {
             try {
+                if (paused) Thread.sleep(500)
                 val voiced = captureVoiced(TEST_SECONDS) { testMsg.value = it }
                 testNo.value = testNo.value + 1
                 if (voiced.size < JUDGE_FRAMES) {
@@ -373,6 +404,7 @@ object VoiceId {
             } catch (e: Exception) {
                 testMsg.value = "Test failed: " + (e.message ?: "unknown error")
             } finally {
+                if (paused) resumeAssistantMic(app)
                 enrolling.value = false
             }
         }

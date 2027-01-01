@@ -51,23 +51,27 @@ object WakeCommandParser {
     private val BYE_BLOCKERS = setOf("send", "say", "tell", "write", "text", "reply", "message", "msg", "call", "bol", "bolo", "bhejo", "likho", "भेजो", "लिखो", "बोलो")
 
     // Phonetic variants returned by Vosk en-in when the user says "mahi" or "pari" out loud
-    private val LIVE_GREETS = setOf("hey", "hay", "hi", "hello", "hullo", "halo", "he", "hai", "okay", "ok", "o", "k", "aye", "ey", "a")
+    private val LIVE_GREETS = setOf("hey", "hay", "hi", "hello", "hullo", "halo", "he", "hai", "okay", "ok", "o", "k", "aye", "ey", "a", "suno", "sun", "oyo", "oy", "oi", "हे", "हेलो", "सुनो")
     private val LIVE_NAMES = setOf(
-        "mahi", "maahi", "machi", "mahy", "mahe", "maya", "may", "mary", "marie", "madi", "magi", "mali", "money", "my", "mi", "me",
-        "pari", "parry", "perry", "pary", "peri", "party", "paris", "barry", "fairy", "pyari", "parri", "body", "harry"
+        "mahi", "maahi", "machi", "mahy", "mahe", "maya", "may", "mary", "marie", "madi", "magi", "mali", "money", "my", "mi", "me", "mahin", "mohi", "mahee",
+        "pari", "parry", "perry", "pary", "peri", "party", "paris", "barry", "fairy", "pyari", "parri", "body", "harry", "marry",
+        "माही", "महि", "परी", "परि"
     )
     private val LIVE_STRONG_NAMES = setOf(
-        "mahi", "maahi", "machi", "mahy", "mahe", "maya", "mary", "marie", "madi", "pari", "parry", "perry", "pary", "peri", "pyari", "parri", "party", "paris"
+        "mahi", "maahi", "machi", "mahy", "mahe", "maya", "mary", "marie", "madi", "mahee", "mahin", "mohi",
+        "pari", "parry", "perry", "pary", "peri", "pyari", "parri", "party", "paris",
+        "माही", "महि", "परी", "परि"
     )
-    private val LIVE_TWO_WORD_NAMES = setOf("my he", "ma he", "ma hi", "pa ri", "per i", "ok mahi", "hi mahi", "hey mahi")
+    private val LIVE_DIRECT_WAKE = setOf("mahi", "maahi", "mahee", "mahy", "pari", "parry", "perry", "pary", "peri", "pyari", "माही", "परी")
+    private val LIVE_TWO_WORD_NAMES = setOf("my he", "ma he", "ma hi", "ma i", "pa ri", "per i", "ok mahi", "hi mahi", "hey mahi")
 
     /** True if the end of the offline recogniser text is a wake phrase (strict). */
     fun heardWake(text: String): Boolean = normalize(text).split(' ').filter { it.isNotEmpty() }.takeLast(2).joinToString(" ") in WAKE_PHRASES
 
     /**
      * Fast, phonetic-tolerant wake detector for free-speech offline Vosk partials/results.
-     * Catches "Hey Mahi", "Hi Mahi", "Hello Mahi", "Ok Mahi", "Hey Pari", "Hello Pari" even when
-     * the English-India model transcribes "mahi" / "pari" as "maya", "mary", "my he", "party", etc.
+     * Catches "Hey Mahi", "Hi Mahi", "Hello Mahi", "Ok Mahi", "Mahi", "Hey Pari", "Pari" and
+     * common English-India transcriptions ("maya", "mary", "my he", "party", "paris", etc.).
      */
     fun heardWakeLive(raw: String): Boolean {
         val norm = normalize(raw)
@@ -76,16 +80,18 @@ object WakeCommandParser {
         if (words.isEmpty()) return false
         val tail = words.takeLast(5)
         if (tail.takeLast(2).joinToString(" ") in WAKE_PHRASES) return true
+        // Clear standalone wake name anywhere in the last 3 words ("mahi", "hey mahi", "pari")
+        if (tail.takeLast(3).any { it in LIVE_DIRECT_WAKE }) return true
         // Handle 2-word phonetic splits like "hey my he" / "hello ma hi"
         val tailStr = tail.joinToString(" ")
-        if (tail.any { it in LIVE_GREETS } && LIVE_TWO_WORD_NAMES.any { tailStr.endsWith(it) || tailStr.contains(" $it") }) return true
-        // Look at adjacent (greet + name) or (name) right at the end when spoken clearly
+        if (LIVE_TWO_WORD_NAMES.any { tailStr.endsWith(it) || tailStr.contains(" $it") }) return true
+        // Common greeting + wake name / phonetic variant
+        if (tailStr.endsWith("wake up") || tailStr.endsWith("wakeup")) return true
         for (i in 0 until tail.size - 1) {
             val w1 = tail[i]
             val w2 = tail[i + 1]
             if (w1 in LIVE_GREETS && w2 in LIVE_STRONG_NAMES) return true
             if ((w1 == "hey" || w1 == "hay" || w1 == "hello" || w1 == "hi" || w1 == "okay" || w1 == "ok") && w2 in LIVE_NAMES) return true
-            // Also accept "mahi hey" / "pari hello"
             if (w1 in LIVE_STRONG_NAMES && (w2 == "hey" || w2 == "hi" || w2 == "hello" || w2 == "wake" || w2 == "listen")) return true
         }
         return false

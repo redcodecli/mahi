@@ -362,6 +362,7 @@ internal fun SettingsHubScreen(
     var announce by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.ANNOUNCE, true)) }
     var watch by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.WATCH, false)) }
     var wakeSleep by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.WAKE_SLEEP, Prefs.WAKE_SLEEP_DEFAULT)) }
+    var askBefore by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.ASK_BEFORE_ACTIONS, false)) }
 
     Column(
         Modifier
@@ -516,6 +517,11 @@ internal fun SettingsHubScreen(
                 SettingsRow(Ic.LOCK, "Custom Lock", value = if (lockOn) "On" else "Off") { onOpen(Page.LOCK) }
                 SettingsDivider()
                 SettingsRow(Ic.SLIDERS, "Additional settings") { onOpen(Page.EXTRA) }
+                SettingsDivider()
+                SettingsToggleRow(Ic.SHIELD, "Ask before actions", askBefore) {
+                    askBefore = it
+                    Prefs.putBool(ctx, Prefs.ASK_BEFORE_ACTIONS, it)
+                }
                 SettingsDivider()
                 SettingsToggleRow(Ic.CHAT, "Announce messages", announce) {
                     announce = it

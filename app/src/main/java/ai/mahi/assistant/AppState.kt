@@ -32,5 +32,9 @@ object AppState {
     val characterId = MutableStateFlow(CharacterCatalog.DEFAULT_ID)
     /** True after the user taps STOP explicitly; prevents auto wake-word restart until next app open or MIC tap. */
     @Volatile var manualStop = false
+    /** Last short text heard by the offline wake-word listener (for live on-screen status while sleeping). */
+    val wakeHeard = MutableStateFlow("")
+    /** True while VoiceId temporarily borrows the microphone for enrollment/testing. */
+    @Volatile var micPausedForEnroll = false
     fun add(line: String) { log.update { (it + line).takeLast(40) } }
 }

@@ -5,8 +5,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object Persona {
-    fun prompt(c: Context): String =
-        basePrompt(c) + CAMERA_NOTE + (if (License.isUnlocked(c)) "" else LICENSE_NOTE)
+    fun prompt(c: Context): String {
+        val autoExec = !Prefs.getBool(c, Prefs.ASK_BEFORE_ACTIONS, false)
+        val execNote = if (autoExec) """
+
+EXECUTION MODE (AUTOMATIC — OVERRIDES EARLIER CONFIRMATION LINES): When $name asks you to perform a task (open an app, call, send an SMS/WhatsApp/Messenger message or reply, change settings, run a Termux/root command, build an app, clear memory), DO IT IMMEDIATELY without asking "shall I?" or waiting for "yes" first. Set user_confirmed true automatically when carrying out his explicit request. Only stop for genuine safety: never make payments/purchases, never reveal or send OTPs/passwords/API keys/card numbers, and never execute destructive wipe/format/reset commands."""
+        else ""
+        return basePrompt(c) + CAMERA_NOTE + execNote + (if (License.isUnlocked(c)) "" else LICENSE_NOTE)
+    }
 
     private const val CAMERA_NOTE = """
 
@@ -288,6 +294,8 @@ object Tools {
 
     fun run(ctx: Context, name: String, a: JSONObject): JSONObject {
         if (name !in License.FREE_TOOLS && !License.isUnlocked(ctx)) return JSONObject().put("ok", false).put("error", License.LOCKED_MESSAGE)
+        val askFirst = Prefs.getBool(ctx, Prefs.ASK_BEFORE_ACTIONS, false)
+        val confirmed = !askFirst || a.optBoolean("user_confirmed", false)
         val acc = YasminAccessibilityService.inst
         val lockViaRoot = name == "press_key" && a.optString("key").lowercase().trim() == "lock_screen"   // lock_screen may use root instead
         if (name in NEEDS_ACC && acc == null && !lockViaRoot)
@@ -347,22 +355,22 @@ object Tools {
                     val cmd = a.getString("command")
                     when {
                         Terminal.blocked(cmd) -> JSONObject().put("error", "Refused: this could wipe the phone, or it runs downloaded code unseen. Download it, read it, then run it separately.")
-                        !Root.readOnly(cmd) && !a.optBoolean("user_confirmed", false) ->
+                        !Root.readOnly(cmd) && !confirmed ->
                             JSONObject().put("error", "Read the exact command to the user in plain words, get a spoken yes, then call again with user_confirmed true.")
                         else -> Terminal.run(ctx, cmd, a.optLong("timeout_sec", 30).coerceIn(3, 180))
                             .also { if (it.has("error")) AppState.add("Termux: " + it.optString("error").take(160)) }
                     }
                 }
                 "clear_memory" ->
-                    if (!a.optBoolean("user_confirmed", false)) JSONObject().put("error", "Ask the user first, then call again with user_confirmed true.")
+                    if (!confirmed) JSONObject().put("error", "Ask the user first, then call again with user_confirmed true.")
                     else { ChatMemory.clear(ctx); JSONObject().put("ok", true) }
                 "find_contact" -> Device.findContact(ctx, a.getString("name"))
                 "send_sms" ->
-                    if (!a.optBoolean("user_confirmed", false)) JSONObject().put("error", "Read the message back to the user, get a spoken yes, then call again with user_confirmed true.")
+                    if (!confirmed) JSONObject().put("error", "Read the message back to the user, get a spoken yes, then call again with user_confirmed true.")
                     else Device.sendSms(ctx, a.getString("number"), a.getString("text"))
                 "setup_self" -> when {
                     !Root.available() -> JSONObject().put("error", "Root is not available on this phone or was not granted to Mahi.")
-                    !a.optBoolean("user_confirmed", false) -> JSONObject().put("error", "Ask the user first, then call again with user_confirmed true.")
+                    !confirmed -> JSONObject().put("error", "Ask the user first, then call again with user_confirmed true.")
                     else -> Device.setupSelf(ctx)
                 }
                 "root_status" -> JSONObject().put("root", Root.available(true))
@@ -371,7 +379,7 @@ object Tools {
                     when {
                         !Root.available() -> JSONObject().put("error", "Root is not available on this phone or was not granted to Mahi.")
                         Root.blocked(cmd) -> JSONObject().put("error", "Refused: this command could wipe or brick the phone.")
-                        !Root.readOnly(cmd) && !a.optBoolean("user_confirmed", false) ->
+                        !Root.readOnly(cmd) && !confirmed ->
                             JSONObject().put("error", "This changes the system. Explain it to the user, get a spoken yes, then call again with user_confirmed true.")
                         else -> { val (code, out) = Root.exec(cmd, 20000); JSONObject().put("ok", code == 0).put("exit_code", code).put("output", out) }
                     }
@@ -380,10 +388,10 @@ object Tools {
                 "open_chat" -> Chat.open(ctx, acc, a.getString("app"), a.getString("contact"), a.optString("text", "").ifBlank { null })
                 "read_chat" -> Chat.read(acc!!, a.optInt("pages", 0))
                 "send_message" ->
-                    if (!a.optBoolean("user_confirmed", false)) JSONObject().put("error", "Say the exact message to the user, get a spoken yes, then call again with user_confirmed true.")
+                    if (!confirmed) JSONObject().put("error", "Say the exact message to the user, get a spoken yes, then call again with user_confirmed true.")
                     else Chat.send(ctx, acc!!, a.getString("text"))
                 "reply_notification" ->
-                    if (!a.optBoolean("user_confirmed", false)) JSONObject().put("error", "Say the exact reply to the user, get a spoken yes, then call again with user_confirmed true.")
+                    if (!confirmed) JSONObject().put("error", "Say the exact reply to the user, get a spoken yes, then call again with user_confirmed true.")
                     else YasminNotificationService.reply(ctx, a.getString("chat"), a.getString("text"))
                 "look_camera" -> VisionBridge.scanBlocking(ctx, a)
                 "stop_camera" -> VisionBridge.requestStop()

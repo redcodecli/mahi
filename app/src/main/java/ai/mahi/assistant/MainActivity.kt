@@ -235,6 +235,7 @@ class MainActivity : ComponentActivity() {
 
         var page by remember { mutableStateOf(Page.HOME) }
         var backToSettings by remember { mutableStateOf(false) }
+        LaunchedEffect(page) { if (page == Page.HOME) maybeStartWakeWord() }
         // v2.37: the voice assistant asked the camera to look ("Yasmin dekho"): open Camera Vision, it scans by itself
         val scanReq by VisionBridge.request.collectAsState()
         LaunchedEffect(scanReq?.id) { if (scanReq != null) page = Page.VISION }
@@ -425,6 +426,7 @@ class MainActivity : ComponentActivity() {
         val status by AppState.status.collectAsState()
         val emotion by AppState.emotion.collectAsState()
         val level by AppState.level.collectAsState()
+        val wakeHeard by AppState.wakeHeard.collectAsState()
         val muted by AppState.muted.collectAsState()
         val charId by AppState.characterId.collectAsState()
         val activeChar = remember(charId) { CharacterCatalog.find(charId) }
@@ -432,7 +434,7 @@ class MainActivity : ComponentActivity() {
         val art = remember(activeChar.resName) { CharacterCatalog.resIdOf(ctx, activeChar) }
 
         val ring = if (running && mode == AssistantMode.ACTIVE) emoColor(emotion) else YasminUi.Cyan
-        val glow by animateFloatAsState(if (running && mode == AssistantMode.ACTIVE) 0.55f + level * 1.2f else 0.4f, label = "glow")
+        val glow by animateFloatAsState(if (running) 0.45f + level * 1.25f else 0.4f, label = "glow")
 
         val onMic: () -> Unit = {
             AppState.manualStop = false
@@ -534,6 +536,9 @@ class MainActivity : ComponentActivity() {
                     ) { MIcon(Ic.CHAT, YasminUi.Cyan, 22.dp) }
                 }
                 Text(if (running) status.ifBlank { "Listening" } else "Tap to speak", fontSize = 12.sp, color = YasminUi.Muted, modifier = Modifier.padding(top = 10.dp))
+                if (running && mode == AssistantMode.SLEEP && wakeHeard.isNotBlank()) {
+                    Text(wakeHeard, fontSize = 11.sp, color = SetUi.Accent.copy(alpha = 0.85f), maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+                }
             }
         }
     }
@@ -1198,10 +1203,9 @@ class MainActivity : ComponentActivity() {
                     Text(VoiceId.enrollTextFor(n), fontSize = 15.sp, lineHeight = 22.sp, color = SetUi.Text)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MChip(if (busy) "Recording..." else "Record sample", enabled = !busy && !running && n < VoiceId.MAX_SAMPLES) { VoiceId.recordSample(ctx) }
+                    MChip(if (busy) "Recording..." else "Record sample", enabled = !busy && n < VoiceId.MAX_SAMPLES) { VoiceId.recordSample(ctx) }
                     if (n > 0) MChip("Reset profile", YasminUi.Red, enabled = !busy) { VoiceId.reset(ctx) }
                 }
-                if (running) Note("Stop Mahi to record new samples.")
                 if (msg.isNotBlank()) Text(msg, fontSize = 13.sp, color = YasminUi.Cyan)
             }
             Panel {
@@ -1226,7 +1230,7 @@ class MainActivity : ComponentActivity() {
                 Text("Check that you are accepted, then let another person try: they should be rejected. Raise the slider if others pass, lower it if you are rejected.", fontSize = 12.sp, color = YasminUi.Muted)
                 Text(VoiceId.HOW_TO_TEST_BN, fontSize = 12.sp, color = YasminUi.Muted)
                 Text(VoiceId.testTextFor(tNo), fontSize = 16.sp)
-                MChip(if (busy) "Please wait..." else "Test my voice", enabled = !busy && !running) { VoiceId.testVoice(ctx) }
+                MChip(if (busy) "Please wait..." else "Test my voice", enabled = !busy) { VoiceId.testVoice(ctx) }
                 if (tPct >= 0) Text("Score: $tPct%  (limit ${thr.roundToInt()}%)", fontSize = 13.sp, color = if (tPct >= thr.roundToInt()) YasminUi.Green else YasminUi.Amber)
                 if (tMsg.isNotBlank()) Text(tMsg, fontSize = 13.sp, color = YasminUi.Cyan)
             }
