@@ -832,30 +832,61 @@ class MainActivity : ComponentActivity() {
     private fun ChatPage(t: Int) {
         val ctx: Context = this@MainActivity
         val log by AppState.log.collectAsState()
+        val charId by AppState.characterId.collectAsState()
+        val activeChar = remember(charId) { CharacterCatalog.find(charId) }
         val used = remember(log, t) { ChatMemory.usedBytes(ctx) }
+        val usedText = if (used < 1_048_576L) "${used / 1024} KB" else "%.1f MB".format(used / 1_048_576.0)
         PageFrame("Conversation") {
-            if (log.isEmpty()) Panel { Text("Nothing yet. Start talking to Mahi and the chat shows up here.", color = YasminUi.Muted, fontSize = 14.sp) }
+            if (log.isEmpty()) {
+                Panel {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CharacterThumb(activeChar, Modifier.size(64.dp), CircleShape, SetUi.Accent.copy(alpha = 0.55f), 1.5.dp)
+                        Text("No conversation yet", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = SetUi.Text)
+                        Text("Start talking to Mahi and your voice transcript will appear here.", color = SetUi.Sub, fontSize = 13.sp, textAlign = TextAlign.Center)
+                    }
+                }
+            }
             log.takeLast(40).forEach { line ->
                 val mine = line.startsWith("You: ")
                 val hers = line.startsWith("Mahi: ") || line.startsWith("Yasmin: ")
                 if (mine || hers) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                    val body = line.substringAfter(": ")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom) {
+                        if (hers) {
+                            CharacterThumb(activeChar, Modifier.size(28.dp), CircleShape, SetUi.Accent.copy(alpha = 0.45f), 1.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
                         Box(
-                            Modifier.fillMaxWidth(0.84f).clip(RoundedCornerShape(18.dp))
-                                .background(if (mine) YasminUi.Blue.copy(alpha = 0.25f) else YasminUi.CardHi)
-                                .border(1.dp, if (mine) YasminUi.Blue.copy(alpha = 0.5f) else YasminUi.Line, RoundedCornerShape(18.dp))
+                            Modifier.fillMaxWidth(0.80f)
+                                .clip(if (mine) RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp) else RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp))
+                                .background(if (mine) Brush.horizontalGradient(listOf(Color(0xFF0B6C8F), Color(0xFF0E4D75))) else SolidColor(SetUi.Card))
+                                .border(1.dp, if (mine) SetUi.Accent.copy(alpha = 0.45f) else SetUi.CardBorder,
+                                    if (mine) RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp) else RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp))
                                 .padding(horizontal = 14.dp, vertical = 10.dp)
-                        ) { Text(line.substringAfter(": "), fontSize = 14.sp, textAlign = if (mine) TextAlign.End else TextAlign.Start, modifier = Modifier.fillMaxWidth()) }
+                        ) {
+                            Text(body, fontSize = 14.sp, lineHeight = 20.sp, color = SetUi.Text, textAlign = TextAlign.Start)
+                        }
                     }
                 } else {
-                    Text(line, fontSize = 12.sp, color = YasminUi.Muted, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text(
+                            line,
+                            fontSize = 11.sp,
+                            color = SetUi.Sub,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(SetUi.Card).border(1.dp, SetUi.CardBorder, RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
-            Text(
-                "Saved memory: " + (if (used < 1_048_576L) "${used / 1024} KB" else "%.1f MB".format(used / 1_048_576.0)) +
-                    " of ${ChatMemory.MAX_BYTES / 1_048_576L} MB (saved automatically, oldest is deleted first)",
-                fontSize = 11.sp, color = YasminUi.Muted
-            )
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    "Saved memory: $usedText of ${ChatMemory.MAX_BYTES / 1_048_576L} MB • auto-saved locally",
+                    fontSize = 11.sp,
+                    color = SetUi.Sub,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(SetUi.Card).border(1.dp, SetUi.CardBorder, RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
         }
     }
 
@@ -863,7 +894,7 @@ class MainActivity : ComponentActivity() {
     private fun PrefsPage() {
         val ctx: Context = this@MainActivity
         var name by remember { mutableStateOf(Prefs.get(ctx, Prefs.NAME, "")) }
-        var lang by remember { mutableStateOf(Prefs.get(ctx, Prefs.LANG, "Bengali, Hindi and English - mirror whatever the user speaks")) }
+        var lang by remember { mutableStateOf(Prefs.get(ctx, Prefs.LANG, "Hindi and English - mirror whatever the user speaks")) }
         var country by remember { mutableStateOf(Prefs.get(ctx, Prefs.COUNTRY, "")) }
         var announce by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.ANNOUNCE, true)) }
         var watch by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.WATCH, false)) }
@@ -1160,11 +1191,11 @@ class MainActivity : ComponentActivity() {
                     else "Voice profile ready: $n samples, saved only on this phone.",
                     fontSize = 13.sp, color = if (n >= VoiceId.MIN_SAMPLES) YasminUi.Green else YasminUi.Muted
                 )
-                Text("Record ${VoiceId.MIN_SAMPLES} to ${VoiceId.MAX_SAMPLES} samples of ${VoiceId.SAMPLE_SECONDS} seconds each, in a quiet place, ideally at different times. Each recording has a different Bengali text.", fontSize = 12.sp, color = YasminUi.Muted)
+                Text("Record ${VoiceId.MIN_SAMPLES} to ${VoiceId.MAX_SAMPLES} samples of ${VoiceId.SAMPLE_SECONDS} seconds each, in a quiet place, ideally at different times. Each recording has a different Hindi / English text.", fontSize = 12.sp, color = YasminUi.Muted)
                 if (n < VoiceId.MAX_SAMPLES) {
-                    Text("রেকর্ডিং ${n + 1}", fontSize = 13.sp, color = YasminUi.Cyan)
+                    Text("Recording ${n + 1}", fontSize = 13.sp, color = YasminUi.Cyan)
                     Text(VoiceId.HOW_TO_BN, fontSize = 12.sp, color = YasminUi.Muted)
-                    Text(VoiceId.enrollTextFor(n), fontSize = 16.sp)
+                    Text(VoiceId.enrollTextFor(n), fontSize = 15.sp, lineHeight = 22.sp, color = SetUi.Text)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MChip(if (busy) "Recording..." else "Record sample", enabled = !busy && !running && n < VoiceId.MAX_SAMPLES) { VoiceId.recordSample(ctx) }

@@ -46,11 +46,50 @@ object WakeCommandParser {
     /** The single-word sleep spellings (used to tell "sleep" from a real "lock the screen" request). */
     val sleepWords: Set<String> get() = SLEEP_WORD
 
-    private val BYE = setOf("bye", "goodbye", "byebye", "बाय", "अलविदा", "বাই")
-    private val BYE_FILLER = setOf("ok", "okay", "good", "acha", "achha", "chalo", "theek", "hai", "ji", "hey")
+    private val BYE = setOf("bye", "goodbye", "byebye", "buy", "bai", "बाय", "अलविदा", "বাই")
+    private val BYE_FILLER = setOf("ok", "okay", "good", "acha", "achha", "chalo", "theek", "thik", "hai", "ji", "hey", "hi", "yaar", "now", "see", "you", "bye")
+    private val BYE_BLOCKERS = setOf("send", "say", "tell", "write", "text", "reply", "message", "msg", "call", "bol", "bolo", "bhejo", "likho", "भेजो", "लिखो", "बोलो")
 
-    /** True if the end of the offline recogniser text is a wake phrase. */
-    fun heardWake(text: String): Boolean = normalize(text).split(' ').takeLast(2).joinToString(" ") in WAKE_PHRASES
+    // Phonetic variants returned by Vosk en-in when the user says "mahi" or "pari" out loud
+    private val LIVE_GREETS = setOf("hey", "hay", "hi", "hello", "hullo", "halo", "he", "hai", "okay", "ok", "o", "k", "aye", "ey", "a")
+    private val LIVE_NAMES = setOf(
+        "mahi", "maahi", "machi", "mahy", "mahe", "maya", "may", "mary", "marie", "madi", "magi", "mali", "money", "my", "mi", "me",
+        "pari", "parry", "perry", "pary", "peri", "party", "paris", "barry", "fairy", "pyari", "parri", "body", "harry"
+    )
+    private val LIVE_STRONG_NAMES = setOf(
+        "mahi", "maahi", "machi", "mahy", "mahe", "maya", "mary", "marie", "madi", "pari", "parry", "perry", "pary", "peri", "pyari", "parri", "party", "paris"
+    )
+    private val LIVE_TWO_WORD_NAMES = setOf("my he", "ma he", "ma hi", "pa ri", "per i", "ok mahi", "hi mahi", "hey mahi")
+
+    /** True if the end of the offline recogniser text is a wake phrase (strict). */
+    fun heardWake(text: String): Boolean = normalize(text).split(' ').filter { it.isNotEmpty() }.takeLast(2).joinToString(" ") in WAKE_PHRASES
+
+    /**
+     * Fast, phonetic-tolerant wake detector for free-speech offline Vosk partials/results.
+     * Catches "Hey Mahi", "Hi Mahi", "Hello Mahi", "Ok Mahi", "Hey Pari", "Hello Pari" even when
+     * the English-India model transcribes "mahi" / "pari" as "maya", "mary", "my he", "party", etc.
+     */
+    fun heardWakeLive(raw: String): Boolean {
+        val norm = normalize(raw)
+        if (norm.isEmpty()) return false
+        val words = norm.split(' ').filter { it.isNotEmpty() }
+        if (words.isEmpty()) return false
+        val tail = words.takeLast(5)
+        if (tail.takeLast(2).joinToString(" ") in WAKE_PHRASES) return true
+        // Handle 2-word phonetic splits like "hey my he" / "hello ma hi"
+        val tailStr = tail.joinToString(" ")
+        if (tail.any { it in LIVE_GREETS } && LIVE_TWO_WORD_NAMES.any { tailStr.endsWith(it) || tailStr.contains(" $it") }) return true
+        // Look at adjacent (greet + name) or (name) right at the end when spoken clearly
+        for (i in 0 until tail.size - 1) {
+            val w1 = tail[i]
+            val w2 = tail[i + 1]
+            if (w1 in LIVE_GREETS && w2 in LIVE_STRONG_NAMES) return true
+            if ((w1 == "hey" || w1 == "hay" || w1 == "hello" || w1 == "hi" || w1 == "okay" || w1 == "ok") && w2 in LIVE_NAMES) return true
+            // Also accept "mahi hey" / "pari hello"
+            if (w1 in LIVE_STRONG_NAMES && (w2 == "hey" || w2 == "hi" || w2 == "hello" || w2 == "wake" || w2 == "listen")) return true
+        }
+        return false
+    }
     private val SLEEP_ANY = SLEEP_WORD + setOf("slip", "sleeping", "slap", "স্লিপ", "স্লীপ", "স্লিপিং", "সলিপ", "শ্লিপ", "স্লিপ্", "स्लीप", "स्लिप", "स्लीपिंग")
     private val SLEEP_NAMED = SLEEP_ANY + setOf(
         "ঘুমাও", "ঘুমা", "ঘুমাই", "ঘুমান", "ঘুমিয়ে", "ঘুমাতে", "ঘুম", "ghumao", "ghumau", "ghuma", "ghum", "ghumaw", "gumao",
@@ -78,10 +117,17 @@ object WakeCommandParser {
         val segs = text.split(Regex("[.?!।\\n]+")).map { normalize(it) }.filter { it.isNotEmpty() }
         val last = segs.lastOrNull() ?: return false
         if (last in SLEEP_PHRASES) return true
-        // "bye" counts only when nothing else was asked: "send bye to mom" must not close
-        val words = last.split(' ')
-        if (words.any { it in BYE } && words.all { it in BYE || it in NAMES || it in BYE_FILLER }) return true
-        val all = last.split(' ')
+        // "bye" counts when at the end of what was said (even without punctuation), unless preceded by "send/say/tell bye to..."
+        val words = last.split(' ').filter { it.isNotEmpty() }
+        if (words.isNotEmpty()) {
+            val tail = words.takeLast(4)
+            val hasBlocker = words.takeLast(6).any { it in BYE_BLOCKERS }
+            if (!hasBlocker && tail.any { it in BYE } && tail.all { it in BYE || it in NAMES || it in SLEEP_NAMES || it in BYE_FILLER }) return true
+            // Direct single-word/two-word ending like "... okay bye" or "... bye mahi"
+            if (!hasBlocker && words.last() in BYE) return true
+            if (!hasBlocker && words.size >= 2 && words[words.size - 2] in BYE && (words.last() in SLEEP_NAMES || words.last() in BYE_FILLER)) return true
+        }
+        val all = last.split(' ').filter { it.isNotEmpty() }
         return sleepTokens(all) || (all.size > 4 && sleepTokens(all.takeLast(4)))   // an unpunctuated transcript: the very end counts
     }
 

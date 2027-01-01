@@ -719,7 +719,7 @@ internal fun CharacterAvatarScreen(onBack: () -> Unit) {
 internal fun PersonalitySettingsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     var name by remember { mutableStateOf(Prefs.get(ctx, Prefs.NAME, "")) }
-    var lang by remember { mutableStateOf(Prefs.get(ctx, Prefs.LANG, "Bengali, Hindi and English - mirror whatever the user speaks")) }
+    var lang by remember { mutableStateOf(Prefs.get(ctx, Prefs.LANG, "Hindi and English - mirror whatever the user speaks")) }
     var country by remember { mutableStateOf(Prefs.get(ctx, Prefs.COUNTRY, "")) }
     var persona by remember { mutableStateOf(PersonaMode.saved(ctx)) }
     val wakeState by WakeModel.status.collectAsState()

@@ -479,10 +479,11 @@ class AssistantService : Service(), GeminiLive.Callback {
         if (!mode.isActive) return
         serverReacted()
         inBuf.append(t)
-        // v2.21: sleep command check BEFORE anything else happens with this utterance. The whole transcript of the turn must be exactly
-        // an allowed sleep command. The mode flips here, on the calling thread, so audio / text / tool calls that follow are dropped at once.
+        // v2.21: sleep command check BEFORE anything else happens with this utterance.
+        // Also catches "bye" / "ok bye" / "bye mahi" cleanly even without punctuation.
         if (wakeFeature() && (mode.onTranscript(inBuf.toString()) == ModeController.Decision.SLEEP ||
                 (WakeCommandParser.isSleepLoose(inBuf.toString()) && mode.force(AssistantMode.SLEEP)))) {
+            AppState.add("Sleep command heard: going to sleep")
             inBuf.setLength(0); outBuf.setLength(0)      // discarded: neither saved to memory nor shown
             main.post { goToSleep() }
             return
@@ -705,7 +706,13 @@ class AssistantService : Service(), GeminiLive.Callback {
         AppState.status.value = SLEEP_STATUS
         try { wake?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
         updateNote(SLEEP_STATUS)
-        startWakeListener()
+        // Give Android/OEM audio HAL 350 ms to finish switching back to MODE_NORMAL and releasing the mic
+        val sleepGen = gen
+        main.postDelayed({
+            if (running && mode.isSleeping && gen == sleepGen && audio == null && live == null) {
+                startWakeListener()
+            }
+        }, 350L)
     }
 
     private fun startWakeListener() {

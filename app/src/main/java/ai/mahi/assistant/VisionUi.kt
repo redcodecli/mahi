@@ -18,6 +18,8 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,16 +30,28 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -431,13 +445,23 @@ private class ChatMsg(val fromUser: Boolean, val text: String, val jpeg: ByteArr
 @Composable
 fun ChatTextPage() {
     val ctx = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val charId by AppState.characterId.collectAsState()
+    val activeChar = remember(charId) { CharacterCatalog.find(charId) }
     val msgs = remember { mutableStateListOf<ChatMsg>() }
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var attached by remember { mutableStateOf<Bitmap?>(null) }
+    var dotStep by remember { mutableStateOf(0) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(msgs.size, busy) { if (msgs.isNotEmpty()) listState.animateScrollToItem(msgs.size - 1) }
+    LaunchedEffect(busy) {
+        while (busy) {
+            delay(320)
+            dotStep = (dotStep + 1) % 3
+        }
+    }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) Thread {
@@ -446,13 +470,15 @@ fun ChatTextPage() {
         }.start()
     }
 
-    fun send() {
-        val text = input.trim()
+    fun sendText(override: String? = null) {
+        val text = (override ?: input).trim()
         val img = attached
         if ((text.isEmpty() && img == null) || busy) return
-        if (Prefs.get(ctx, Prefs.KEY, "").isBlank()) { Toast.makeText(ctx, "Paste your API key first (menu > API Key)", Toast.LENGTH_LONG).show(); return }
+        if (Prefs.get(ctx, Prefs.KEY, "").isBlank()) {
+            Toast.makeText(ctx, "Add your Gemini API key in Settings first", Toast.LENGTH_LONG).show()
+            return
+        }
         input = ""; attached = null; busy = true
-        // the history before this message (photos of older messages are not sent again, only noted)
         val history = msgs.takeLast(20).map { VisionAi.Turn(it.fromUser, if (it.thumb != null) "(photo sent) " + it.text else it.text) }
         val thumbBmp = img?.let { b ->
             val maxSide = 480f
@@ -472,46 +498,180 @@ fun ChatTextPage() {
         }.start()
     }
 
-    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 18.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Spacer(Modifier.height(2.dp))
-            MChip("CLEAR", YasminUi.Amber, enabled = msgs.isNotEmpty() && !busy) { msgs.clear() }
+    Column(Modifier.fillMaxSize().background(SetUi.Bg).imePadding().padding(horizontal = 16.dp)) {
+        // Subtle status / clear bar
+        Row(
+            Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                Modifier.clip(RoundedCornerShape(50)).background(SetUi.Card).border(1.dp, SetUi.CardBorder, RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(SetUi.Accent))
+                Spacer(Modifier.width(7.dp))
+                Text("${activeChar.name} • ${msgs.size} msg", fontSize = 11.sp, color = SetUi.Sub)
+            }
+            if (msgs.isNotEmpty()) {
+                MChip("NEW CHAT", SetUi.Accent, enabled = !busy) { msgs.clear() }
+            }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (msgs.isEmpty()) item { Text("Write anything to Mahi. You can also attach a picture and ask about it.", color = YasminUi.Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)) }
-            items(msgs) { m ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.fromUser) Arrangement.End else Arrangement.Start) {
+
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (msgs.isEmpty()) {
+                item {
                     Column(
-                        Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(18.dp))
-                            .background(if (m.fromUser) YasminUi.Blue.copy(alpha = 0.35f) else YasminUi.Card).padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Modifier.fillMaxWidth().padding(top = 42.dp, bottom = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        m.thumb?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.widthIn(max = 240.dp).height(140.dp).clip(RoundedCornerShape(12.dp))) }
-                        if (m.text.isNotBlank()) Text(m.text, fontSize = 14.sp, color = YasminUi.Text, lineHeight = 20.sp)
+                        CharacterThumb(activeChar, Modifier.size(82.dp), CircleShape, SetUi.Accent.copy(alpha = 0.6f), 2.dp)
+                        Text("Chat with Mahi", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = SetUi.Text)
+                        Text(
+                            "Ask anything in Hindi or English, or attach a photo for instant analysis.",
+                            color = SetUi.Sub, fontSize = 13.sp, textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 24.dp)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        listOf(
+                            "Aaj kya khaas kar sakte ho?",
+                            "Write a short polite message",
+                            "Explain something simply"
+                        ).forEach { prompt ->
+                            Box(
+                                Modifier.clip(RoundedCornerShape(16.dp))
+                                    .background(SetUi.Card)
+                                    .border(1.dp, SetUi.CardBorder, RoundedCornerShape(16.dp))
+                                    .clickable { sendText(prompt) }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                            ) {
+                                Text(prompt, fontSize = 13.sp, color = SetUi.Accent)
+                            }
+                        }
                     }
                 }
             }
-            if (busy) item { Text("Mahi is typing...", color = YasminUi.Muted, fontSize = 13.sp) }
+            items(msgs) { m ->
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = if (m.fromUser) Arrangement.End else Arrangement.Start,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    if (!m.fromUser) {
+                        CharacterThumb(activeChar, Modifier.size(28.dp), CircleShape, SetUi.Accent.copy(alpha = 0.45f), 1.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    val shape = if (m.fromUser) RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp) else RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp)
+                    Column(
+                        Modifier.widthIn(max = 290.dp)
+                            .clip(shape)
+                            .background(if (m.fromUser) Brush.horizontalGradient(listOf(Color(0xFF0B6C8F), Color(0xFF0E4D75))) else SolidColor(SetUi.Card))
+                            .border(1.dp, if (m.fromUser) SetUi.Accent.copy(alpha = 0.45f) else SetUi.CardBorder, shape)
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        m.thumb?.let {
+                            Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.widthIn(max = 240.dp).height(150.dp).clip(RoundedCornerShape(14.dp)))
+                        }
+                        if (m.text.isNotBlank()) {
+                            Text(m.text, fontSize = 14.sp, color = SetUi.Text, lineHeight = 21.sp)
+                        }
+                        if (!m.fromUser && m.text.isNotBlank()) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                Text(
+                                    "Copy",
+                                    fontSize = 11.sp,
+                                    color = SetUi.HeroSub,
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                                        clipboard.setText(AnnotatedString(m.text))
+                                        Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show()
+                                    }.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (busy) {
+                item {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                        CharacterThumb(activeChar, Modifier.size(28.dp), CircleShape, SetUi.Accent.copy(alpha = 0.45f), 1.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            Modifier.clip(RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp))
+                                .background(SetUi.Card).border(1.dp, SetUi.CardBorder, RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp))
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            for (i in 0..2) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(SetUi.Accent.copy(alpha = if (i == dotStep) 1f else 0.30f)))
+                            }
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(6.dp)) }
         }
+
+        // Attached photo preview strip
         attached?.let { b ->
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Image(b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.height(56.dp).widthIn(max = 56.dp).clip(RoundedCornerShape(10.dp)))
-                MChip("REMOVE PICTURE", YasminUi.Red) { attached = null }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp)
+                    .clip(RoundedCornerShape(16.dp)).background(SetUi.Card).border(1.dp, SetUi.CardBorder, RoundedCornerShape(16.dp))
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Image(b.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(50.dp).clip(RoundedCornerShape(10.dp)))
+                Text("Photo attached", Modifier.weight(1f), fontSize = 13.sp, color = SetUi.Text)
+                Box(
+                    Modifier.size(28.dp).clip(CircleShape).background(YasminUi.Red.copy(alpha = 0.18f)).clickable { attached = null },
+                    contentAlignment = Alignment.Center
+                ) { Text("✕", color = YasminUi.Red, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = input, onValueChange = { input = it }, placeholder = { Text("Message") },
-                modifier = Modifier.weight(1f), shape = RoundedCornerShape(16.dp), maxLines = 4,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = YasminUi.Cyan, unfocusedBorderColor = YasminUi.Line,
-                    focusedTextColor = YasminUi.Text, unfocusedTextColor = YasminUi.Text,
-                    cursorColor = YasminUi.Cyan, focusedPlaceholderColor = YasminUi.Muted, unfocusedPlaceholderColor = YasminUi.Muted
+
+        // Modern floating pill composer
+        val canSend = (input.isNotBlank() || attached != null) && !busy
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 10.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(SetUi.Card)
+                .border(1.dp, if (canSend) SetUi.Accent.copy(alpha = 0.55f) else SetUi.CardBorder, RoundedCornerShape(28.dp))
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).background(SetUi.IconBg).clickable(enabled = !busy) { pick.launch("image/*") },
+                contentAlignment = Alignment.Center
+            ) { MIcon(Ic.CAMERA, SetUi.Accent, 19.dp) }
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.weight(1f).padding(vertical = 6.dp), contentAlignment = Alignment.CenterStart) {
+                if (input.isEmpty()) Text("Message Mahi...", color = SetUi.Sub, fontSize = 15.sp)
+                BasicTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    textStyle = TextStyle(color = SetUi.Text, fontSize = 15.sp, lineHeight = 20.sp),
+                    cursorBrush = SolidColor(SetUi.Accent),
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth()
                 )
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                MChip("PHOTO", enabled = !busy) { pick.launch("image/*") }
-                MChip("SEND", enabled = !busy) { send() }
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.size(40.dp).clip(CircleShape)
+                    .background(if (canSend) SetUi.Accent else SetUi.SwitchOff)
+                    .clickable(enabled = canSend) { sendText() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("↑", color = if (canSend) Color(0xFF04141F) else SetUi.Sub, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

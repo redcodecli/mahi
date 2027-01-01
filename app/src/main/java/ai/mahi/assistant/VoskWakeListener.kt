@@ -103,12 +103,15 @@ class VoskWakeListener(
     @SuppressLint("MissingPermission")
     private fun open(): AudioRecord? {
         val size = maxOf(AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), 6400) * 2
-        for (i in 0 until 10) {
+        // Prefer MIC for full normal voice sensitivity (VOICE_RECOGNITION is heavily attenuated on some OEM ROMs)
+        val sources = intArrayOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_RECOGNITION)
+        for (i in 0 until 12) {
             if (!run) return null
+            val src = sources[i % sources.size]
             var r: AudioRecord? = null
             var ok = false
             try {
-                r = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
+                r = AudioRecord(src, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size)
                 if (r.state == AudioRecord.STATE_INITIALIZED) {
                     r.startRecording()
                     if (r.recordingState == AudioRecord.RECORDSTATE_RECORDING) { ok = true; return r }
@@ -116,32 +119,39 @@ class VoskWakeListener(
             } catch (_: Exception) {} finally {
                 if (!ok) try { r?.release() } catch (_: Exception) {}
             }
-            pause(400)
+            pause(250)
         }
         return null
     }
 
     private fun listen(model: Model) {
-        val asciiWake = WakeCommandParser.wakePhrases.filter { p -> p.all { it.code < 128 } }
-        val grammar = org.json.JSONArray(asciiWake + "[unk]").toString()
-        val vosk = Recognizer(model, 16000f, grammar)
+        // Free-speech mode avoids dropping out-of-vocabulary words like "mahi" / "pari" as [unk].
+        val vosk = Recognizer(model, 16000f)
         var r: AudioRecord? = null
         try {
             r = open()
             if (r == null) { main.post { if (run) onProblem("Microphone permission is missing or the microphone is busy.", true) }; return }
             rec = r
             info("say \"Hey Mahi\"")
-            val buf = ByteArray(1600)   // 50 ms
+            val buf = ByteArray(1280)   // 40 ms chunks for instant partial wake detection
             var errors = 0
+            var lastWakeAt = 0L
             while (run) {
                 val n = r.read(buf, 0, buf.size)
-                if (n <= 0) { if (++errors > 20) error("Microphone stopped"); pause(50); continue }
+                if (n <= 0) { if (++errors > 25) error("Microphone stopped"); pause(40); continue }
                 errors = 0
                 val final = vosk.acceptWaveForm(buf, n)
-                val text = try { JSONObject(if (final) vosk.result else vosk.partialResult).optString(if (final) "text" else "partial") } catch (_: Exception) { continue }
-                if (WakeCommandParser.heardWake(text)) {
-                    main.post { if (run) onResult(listOf("hey pari"), null) }
-                    vosk.reset()
+                val text = try {
+                    JSONObject(if (final) vosk.result else vosk.partialResult).optString(if (final) "text" else "partial")
+                } catch (_: Exception) { continue }
+                if (text.isNotEmpty() && WakeCommandParser.heardWakeLive(text)) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - lastWakeAt > 1200L) {
+                        lastWakeAt = now
+                        vosk.reset()
+                        main.post { if (run) onResult(listOf("hey mahi"), null) }
+                        return
+                    }
                 }
             }
         } finally {

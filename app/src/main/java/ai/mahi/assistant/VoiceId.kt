@@ -96,24 +96,25 @@ object VoiceId {
     /** How many test recordings were made this run: picks the next test sentence. */
     val testNo = MutableStateFlow(0)
 
-    /** Bengali instruction shown above the sentence (same for every recording). */
-    const val HOW_TO_BN = "নিচের বাক্যটি স্বাভাবিক গলায়, নিজের সাধারণ গতিতে জোরে জোরে পড়ুন। ১০ সেকেন্ড ধরে পড়ুন; বাক্য শেষ হয়ে গেলে আবার প্রথম থেকে পড়তে থাকুন। " +
-        "শান্ত জায়গায় ফোনটি মুখ থেকে এক হাত দূরে ধরুন। ফিসফিস বা চিৎকার করবেন না।"
-    const val HOW_TO_TEST_BN = "নিচের বাক্যটি স্বাভাবিক গলায় জোরে পড়ুন। অন্য কারও কণ্ঠ পরীক্ষা করতে চাইলে তাকে এই বাক্যটি পড়তে দিন। রেকর্ডিং ৮ সেকেন্ডের।"
+    /** Hindi & English instruction shown above the sentence (same for every recording). */
+    const val HOW_TO_BN = "नीचे दिए गए वाक्य को सामान्य आवाज़ और गति में साफ़-साफ़ बोलें (10 सेकंड तक पढ़ें)। शांत जगह पर फ़ोन को थोड़ी दूरी पर रखें। " +
+        "Read the sentence below aloud in your normal voice for 10 seconds in a quiet place."
+    const val HOW_TO_TEST_BN = "नीचे दिया गया वाक्य सामान्य आवाज़ में पढ़ें (8 सेकंड की रिकॉर्डिंग)। किसी और की आवाज़ टेस्ट करने के लिए उन्हें पढ़ने दें। " +
+        "Read aloud normally for 8 seconds to verify Owner/Guest matching."
 
-    /** One different Bengali text for every enrollment recording (about 10 s of reading each). Recordings 6-8 reuse them. */
+    /** Different Hindi & English texts for enrollment recordings (about 10 s of reading each). */
     private val ENROLL_TEXTS = listOf(
-        "আজকের আকাশটা খুব সুন্দর। সকালে হালকা বাতাস বইছে, আর পাখিরা গাছের ডালে বসে গান গাইছে। আমি এক কাপ চা নিয়ে জানালার পাশে চুপচাপ বসে আছি।",
-        "আমি আমার ফোনের সব কাজ সহজে করাতে চাই। আজ বিকেলে বন্ধুদের সাথে দেখা করব, তারপর বাজার থেকে কিছু ফল কিনে বাড়ি ফিরব।",
-        "নদীর ধারে ছোট একটা গ্রাম আছে। সেখানে সকালে কুয়াশা জমে, আর সন্ধ্যায় মাঠে ছেলেমেয়েরা খেলা করে। সেই গ্রামে বেড়াতে যেতে আমার খুব ভালো লাগে।",
-        "বৃষ্টির দিনে খিচুড়ি আর ইলিশ মাছ ভাজা আমার সবচেয়ে প্রিয় খাবার। মা বলেন, গরম গরম খেলে নাকি স্বাদ দ্বিগুণ হয়ে যায়।",
-        "রাতে ঘুমানোর আগে আমি একটু বই পড়ি। বইয়ের গল্পগুলো আমাকে নতুন নতুন জায়গায় নিয়ে যায়, আর মন শান্ত হয়ে আসে।"
+        "आज का मौसम बहुत अच्छा है। सुबह से हल्की ठंडी हवा चल रही है और मैं आराम से अपने दिन की शुरुआत कर रहा हूँ। Good morning, my name is the owner of this phone and I am setting up my voice profile.",
+        "मैं अपने फ़ोन के सभी काम आवाज़ से आसानी से करना चाहता हूँ। आज मुझे अपने ज़रूरी काम पूरे करने हैं। Please recognize my voice clearly and help me manage my daily tasks quickly.",
+        "शाम के समय बाहर घूमना और संगीत सुनना मुझे बहुत पसंद है। दोस्त के साथ चाय पीना और बातें करना हमेशा अच्छा लगता है। I am speaking naturally so you can learn the exact tone of my voice.",
+        "हर सुबह जल्दी उठकर काम शुरू करने से पूरा दिन बेहतर जाता है। मुझे साफ़ और तेज़ जवाब सुनना पसंद है। When I say Hey Mahi, please wake up instantly and listen to my command.",
+        "रात को सोने से पहले मैं थोड़ी देर किताब पढ़ता हूँ और अगले दिन की योजना बनाता हूँ। This voice recording stays private on my device and helps verify that only I can run sensitive actions."
     )
     /** Different from every enrollment text, so a test is a fair check of text-independent matching. */
     private val TEST_TEXTS = listOf(
-        "আজ আমি একটু তাড়াতাড়ি ঘুম থেকে উঠেছি। জানালা খুলতেই ঠান্ডা হাওয়া এসে মুখে লাগল, আর দূরে পাখির ডাক ভেসে এল।",
-        "শহরের রাস্তায় সন্ধ্যার আলো জ্বলে উঠেছে। রিকশার ঘণ্টা, দোকানের ডাকাডাকি আর চায়ের গন্ধ মিলিয়ে জায়গাটা খুব প্রাণবন্ত লাগছে।",
-        "স্কুলের পাশের মাঠে এখন ছেলেরা ক্রিকেট খেলছে। কেউ জোরে ছক্কা মারছে, কেউ হাততালি দিচ্ছে, আর সবাই হাসতে হাসতে বাড়ি ফেরার কথা ভুলে গেছে।"
+        "आज मैं थोड़ा जल्दी तैयार हो गया हूँ। बाहर धूप अच्छी खिली हुई है और सड़क पर काफी शांति है। Hello Mahi, please check whether this voice matches the saved owner profile.",
+        "शहर में शाम की रोशनी बहुत सुंदर लग रही है। आज काम जल्दी खत्म हो गया इसलिए थोड़ा आराम करने का समय मिला। This is a quick voice verification test using a brand new sentence.",
+        "सप्ताहांत पर परिवार और दोस्तों के साथ समय बिताना मुझे सबसे ज़्यादा पसंद है। Please compare this eight second recording against my voiceprint and show the match score."
     )
     fun enrollTextFor(count: Int): String = ENROLL_TEXTS[count.coerceAtLeast(0) % ENROLL_TEXTS.size]
     fun testTextFor(no: Int): String = TEST_TEXTS[no.coerceAtLeast(0) % TEST_TEXTS.size]
@@ -316,7 +317,7 @@ object VoiceId {
         val ids = existing.map { it.sample }.distinct()
         if (ids.size >= MAX_SAMPLES) { enrollMsg.value = "Maximum $MAX_SAMPLES samples. Reset to start again."; return }
         enrolling.value = true
-        enrollMsg.value = "Read the Bengali text on the screen aloud..."
+        enrollMsg.value = "Read the Hindi / English text on the screen aloud..."
         thread(name = "yasmin-enroll", isDaemon = true) {
             try {
                 val voiced = captureVoiced(SAMPLE_SECONDS) { enrollMsg.value = it }
@@ -351,7 +352,7 @@ object VoiceId {
         if (m == null) { testMsg.value = "Record at least $MIN_SAMPLES samples first."; return }
         enrolling.value = true
         testPct.value = -1
-        testMsg.value = "Read the Bengali text on the screen aloud..."
+        testMsg.value = "Read the Hindi / English text on the screen aloud..."
         thread(name = "yasmin-voicetest", isDaemon = true) {
             try {
                 val voiced = captureVoiced(TEST_SECONDS) { testMsg.value = it }
