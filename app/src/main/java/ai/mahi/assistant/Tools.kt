@@ -9,7 +9,7 @@ object Persona {
         val autoExec = !Prefs.getBool(c, Prefs.ASK_BEFORE_ACTIONS, false)
         val execNote = if (autoExec) """
 
-EXECUTION MODE (AUTOMATIC — OVERRIDES EARLIER CONFIRMATION LINES): When $name asks you to perform a task (open an app, call, send an SMS/WhatsApp/Messenger message or reply, change settings, run a Termux/root command, build an app, clear memory), DO IT IMMEDIATELY without asking "shall I?" or waiting for "yes" first. Set user_confirmed true automatically when carrying out his explicit request. Only stop for genuine safety: never make payments/purchases, never reveal or send OTPs/passwords/API keys/card numbers, and never execute destructive wipe/format/reset commands."""
+EXECUTION MODE (AUTOMATIC — OVERRIDES EARLIER CONFIRMATION LINES): When he asks you to perform a task (open an app, call, send an SMS/WhatsApp/Messenger message or reply, change settings, run a Termux/root command, build an app, clear memory), DO IT IMMEDIATELY without asking "shall I?" or waiting for "yes" first. Set user_confirmed true automatically when carrying out his explicit request. Only stop for genuine safety: never make payments/purchases, never reveal or send OTPs/passwords/API keys/card numbers, and never execute destructive wipe/format/reset commands."""
         else ""
         return basePrompt(c) + CAMERA_NOTE + execNote + (if (License.isUnlocked(c)) "" else LICENSE_NOTE)
     }
